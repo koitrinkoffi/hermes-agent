@@ -167,6 +167,26 @@ def _title_language() -> str:
         return ""
 
 
+# ---- LOCAL MOD 2026-10-04 (Koitrin): sequential title generation ----
+# auxiliary.title_generation.blocking: true makes maybe_auto_title() wait for
+# the title thread (up to blocking_timeout seconds, default 20) before the turn
+# calls the main model, so the title request and the main request never run at
+# the same time. Default false = upstream fire-and-forget behaviour.
+def _auto_title_blocking_seconds() -> float:
+    try:
+        from hermes_cli.config import load_config_readonly
+        from utils import is_truthy_value
+
+        title_config = (load_config_readonly().get("auxiliary") or {}).get("title_generation") or {}
+        if not is_truthy_value(title_config.get("blocking"), default=False):
+            return 0.0
+        return max(1.0, float(title_config.get("blocking_timeout") or 20))
+    except Exception:
+        logger.debug("Failed to read title_generation.blocking", exc_info=True)
+        return 0.0
+# ---- end LOCAL MOD ----
+
+
 def _auto_title_enabled() -> bool:
     """Return whether automatic session title generation is enabled."""
     try:
@@ -760,3 +780,10 @@ def maybe_auto_title(
         name="auto-title",
     )
     thread.start()
+    # ---- LOCAL MOD 2026-10-04 (Koitrin): sequential title generation ----
+    _blocking_s = _auto_title_blocking_seconds()
+    if _blocking_s > 0:
+        thread.join(_blocking_s)
+        if thread.is_alive():
+            logger.info("Auto-title still running after %.0fs; continuing the turn", _blocking_s)
+    # ---- end LOCAL MOD ----
