@@ -791,6 +791,36 @@ def _protected_instruction_config() -> tuple[bool, list[str]]:
     return enabled, [str(p) for p in extra if p]
 
 
+# ---- LOCAL MOD 2026-10-11 (Koitrin): security.protect_hermes_self_files ----
+_HERMES_SELF_DIRS = ("memories", "skills", "prompts")
+
+
+def _protect_hermes_self_files() -> bool:
+    """config.yaml ``security.protect_hermes_self_files`` (default false)."""
+    try:
+        from hermes_cli.config import load_config, cfg_get
+        value = cfg_get(load_config(), "security", "protect_hermes_self_files",
+                        default=False)
+    except Exception:
+        return False
+    return value is True
+
+
+def _hermes_self_file_label(resolved: str, real_home: str) -> str | None:
+    """Return a label when ``resolved`` is one of Hermes's steering files."""
+    if resolved == os.path.join(real_home, "SOUL.md"):
+        return "SOUL.md"
+    for name in _HERMES_SELF_DIRS:
+        root = os.path.join(real_home, name)
+        if resolved.startswith(root + os.sep):
+            rel = os.path.relpath(resolved, real_home)
+            if rel.startswith(os.path.join("skills", ".hub") + os.sep):
+                return None  # internal skills-hub cache
+            return rel
+    return None
+# ---- end LOCAL MOD ----
+
+
 def _protected_instruction_reason(filepath: str, task_id: str = "default",
                                   *, enabled: bool | None = None,
                                   extra_patterns: list[str] | None = None) -> str | None:
@@ -819,6 +849,15 @@ def _protected_instruction_reason(filepath: str, task_id: str = "default",
     # ``.hermes`` component rule below, which would otherwise match the
     # home directory itself.
     real_home = _get_real_hermes_home()
+    # ---- LOCAL MOD 2026-10-11 (Koitrin): security.protect_hermes_self_files ----
+    # Hermes's own steering files (SOUL.md, memories/, skills/, prompts/)
+    # change only with Koitrin's approval, every time. Checked before the
+    # home exemption below. Default false keeps the upstream exemption.
+    if real_home and _protect_hermes_self_files():
+        label = _hermes_self_file_label(resolved, real_home)
+        if label:
+            return label
+    # ---- end LOCAL MOD ----
     if real_home and (resolved == real_home
                       or resolved.startswith(real_home + os.sep)):
         return None

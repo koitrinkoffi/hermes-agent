@@ -1368,7 +1368,34 @@ def _build_memory_schema_overrides() -> Dict[str, Any]:
             "TARGET: only 'user' is enabled for user profile facts (name, role, preferences, style).",
         )
 
+    # ---- LOCAL MOD 2026-10-11 (Koitrin): memory.tool_learning_hints ----
+    # Koitrin decides when Hermes learns. With the key set to false, the
+    # description stops routing task-learned knowledge to skill_manage and
+    # stops presenting memory as a place for "lessons". Default true keeps
+    # the upstream text.
+    if not _memory_tool_learning_hints():
+        description = description.replace(
+            "Anything learned while doing a task (procedures, pitfalls, and the user's "
+            "preferences and corrections for that kind of work) belongs in the task's skill "
+            "via skill_manage, where it loads only when relevant; memory is injected into "
+            "every turn and must stay small.",
+            "Memory is injected into every turn and must stay small.",
+        ).replace("tool quirks, lessons)", "tool quirks)")
+    # ---- end LOCAL MOD ----
+
     return {"description": description, "parameters": parameters}
+
+
+# ---- LOCAL MOD 2026-10-11 (Koitrin): memory.tool_learning_hints ----
+def _memory_tool_learning_hints() -> bool:
+    """config.yaml ``memory.tool_learning_hints`` (default true = upstream)."""
+    try:
+        from hermes_cli.config import load_config, cfg_get
+        value = cfg_get(load_config(), "memory", "tool_learning_hints", default=True)
+    except Exception:
+        return True
+    return value if isinstance(value, bool) else True
+# ---- end LOCAL MOD ----
 
 
 # --- Registry ---

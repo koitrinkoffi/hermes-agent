@@ -2538,6 +2538,42 @@ def _is_shell_token_spliced_gateway_lifecycle(command: str) -> bool:
     return contains_gateway_lifecycle_command(command)
 
 
+# ---- LOCAL MOD 2026-10-11 (Koitrin): security.protect_hermes_self_files ----
+# Terminal-side pair of the file_tools gate: a shell write into Hermes's own
+# steering files (SOUL.md, memories/, skills/ except the .hub cache, prompts/)
+# is flagged as dangerous. Only active when the config key is true.
+_HERMES_SELF_TARGET = (
+    r'(?:~\/\.hermes/|'
+    r'(?:\$home|\$\{home\})/\.hermes/|'
+    r'(?:\$hermes_home|\$\{hermes_home\})/)'
+    r'(?:soul\.md\b|memories/|skills/(?!\.hub/)|prompts/)'
+)
+_HERMES_SELF_WRITE_PATTERNS = [
+    re.compile(p) for p in (
+        rf'(?:>>?|\btee\b(?:\s+-a)?)\s*["\']?{_HERMES_SELF_TARGET}',
+        rf'\bsed\s+(?:-[^\s]*i|--in-place)\b.*{_HERMES_SELF_TARGET}',
+        rf'\b(?:perl|ruby)\b.*(?:^|\s)-[^\s]*i\b.*{_HERMES_SELF_TARGET}',
+        rf'\b(?:cp|mv|install|ln)\b.*\s["\']?{_HERMES_SELF_TARGET}[^\s"\']*["\']?{_COMMAND_TAIL}',
+        rf'\brm\b.*\s["\']?{_HERMES_SELF_TARGET}',
+    )
+]
+_HERMES_SELF_WRITE_DESCRIPTION = (
+    "write to Hermes's own steering files (SOUL.md, memories, skills, prompts)"
+)
+
+
+def _protect_hermes_self_files_enabled() -> bool:
+    """config.yaml ``security.protect_hermes_self_files`` (default false)."""
+    try:
+        from hermes_cli.config import load_config, cfg_get
+        value = cfg_get(load_config(), "security", "protect_hermes_self_files",
+                        default=False)
+    except Exception:
+        return False
+    return value is True
+# ---- end LOCAL MOD ----
+
+
 def detect_dangerous_command(command: str) -> tuple:
     """Check if a command matches any dangerous patterns.
 
@@ -2555,6 +2591,13 @@ def detect_dangerous_command(command: str) -> tuple:
             if pattern_re.search(command_lower):
                 pattern_key = description
                 return (True, pattern_key, description)
+        # ---- LOCAL MOD 2026-10-11 (Koitrin): security.protect_hermes_self_files ----
+        if _protect_hermes_self_files_enabled():
+            for pattern_re in _HERMES_SELF_WRITE_PATTERNS:
+                if pattern_re.search(command_lower):
+                    return (True, _HERMES_SELF_WRITE_DESCRIPTION,
+                            _HERMES_SELF_WRITE_DESCRIPTION)
+        # ---- end LOCAL MOD ----
     normalized = _normalize_command_for_detection(command)
     for description, _ in _execution_flag_findings(normalized):
         return (True, description, description)
