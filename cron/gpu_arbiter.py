@@ -398,20 +398,41 @@ def _any_turn_in_flight(conn) -> bool:
     return bool(row and int(row["n"]) > 0)
 
 
+# Messages that mean "Koitrin is talking to Hermes" (2026-10-15). Cron runs and
+# their subagents are excluded: one cron after another is serialised by the
+# global lease, and counting their messages here only added a dead 10-minute gap
+# after every run (prospection-midi waited on mailflow-process). Deliveries
+# mirrored into his chat are not him either: the cron mirror is a user-role turn
+# prefixed "[Cron delivery:", `hermes send` mirrors are assistant rows with no
+# finish_reason (a real reply always has one).
+_HUMAN_ACTIVITY_SQL = """
+    SELECT MAX(m.timestamp) AS t
+    FROM messages m JOIN sessions s ON s.id = m.session_id
+    WHERE s.source NOT IN ('cron', 'subagent')
+      AND (m.role IN ('user', 'tool')
+           OR (m.role = 'assistant' AND (m.finish_reason IS NOT NULL OR m.tool_calls IS NOT NULL)))
+      AND COALESCE(m.content, '') NOT LIKE '[Cron delivery:%'
+"""
+
+
 def _seconds_since_last_session_activity(conn) -> Optional[float]:
-    """Age of the newest conversation message, in seconds.
+    """Age of Koitrin's newest conversation message, in seconds.
 
     This is the quiet-period signal. The turn lease only covers a turn in
     flight; between two turns of a live back-and-forth it is released, and a
     cron that started in that gap would put the user behind it on their very
-    next message.
+    next message. Cron activity does not count (see _HUMAN_ACTIVITY_SQL).
     """
     if conn is None:
         return None
     try:
-        row = conn.execute("SELECT MAX(timestamp) AS t FROM messages").fetchone()
+        row = conn.execute(_HUMAN_ACTIVITY_SQL).fetchone()
     except Exception:
-        return None
+        # Schema drift: fall back to the stricter "any message" signal.
+        try:
+            row = conn.execute("SELECT MAX(timestamp) AS t FROM messages").fetchone()
+        except Exception:
+            return None
     if row is None or row["t"] is None:
         return None
     try:
@@ -515,6 +536,9 @@ def cron_gate(job: dict, config: Optional[dict] = None) -> GateDecision:
                 return GateDecision(
                     False, f"the GPU is in use by {_pretty_holder(holder)}"
                 )
+            ahead = _older_waiting_job(job)
+            if ahead:
+                return GateDecision(False, f"waiting its turn behind {ahead}")
 
         if _backend_busy(config):
             return GateDecision(False, "inference backend is busy")
@@ -942,6 +966,47 @@ def _save_state(state: Dict[str, Any]) -> None:
         logger.debug("gpu_arbiter: cannot persist state", exc_info=True)
 
 
+# A tick-fired job that is still waiting re-defers every ticker minute, so its
+# last_deferred_at stays fresh. An entry older than this belongs to a job that
+# stopped retrying (paused, removed, or a manual run whose caller re-drives on
+# its own schedule) and must not hold the queue.
+_QUEUE_FRESH_SECONDS = 180.0
+# A deferral entry this old is a past episode that was never closed (the run it
+# waited for was lost): start a new episode instead of alerting on it.
+_EPISODE_STALE_SECONDS = 2 * 3600.0
+
+
+def _older_waiting_job(job: dict) -> Optional[str]:
+    """Name of a job that has been waiting for the GPU longer than *job*, or None.
+
+    First come, first served (2026-10-15): without it, whichever due job grabbed
+    the lease first won, and a pass that had waited since 11:00 could be
+    overtaken by a job that became due at 11:05.
+    """
+    job_id = str(job.get("id") or "")
+    now = time.time()
+    with _state_file_lock:
+        state = _load_state()
+    mine = state.get(job_id) if isinstance(state.get(job_id), dict) else {}
+    my_since = float(mine.get("first_deferred_at") or now) if mine else now
+    best: Optional[Tuple[float, str]] = None
+    for other_id, entry in state.items():
+        if other_id == job_id or not isinstance(entry, dict):
+            continue
+        try:
+            since = float(entry.get("first_deferred_at") or 0)
+            last = float(entry.get("last_deferred_at") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not since or now - last > _QUEUE_FRESH_SECONDS or since >= my_since:
+            continue
+        if best is None or since < best[0]:
+            best = (since, str(entry.get("name") or other_id))
+    if best is None:
+        return None
+    return f"{best[1]} (waiting since {time.strftime('%H:%M', time.localtime(best[0]))})"
+
+
 def record_deferral(job: dict, reason: str, config: Optional[dict] = None) -> Tuple[int, float, bool]:
     """Count one deferral. Returns (count, waited_seconds, should_alert).
 
@@ -961,6 +1026,8 @@ def record_deferral(job: dict, reason: str, config: Optional[dict] = None) -> Tu
     with _state_file_lock:
         state = _load_state()
         entry = state.get(job_id)
+        if isinstance(entry, dict) and now - float(entry.get("last_deferred_at") or now) > _EPISODE_STALE_SECONDS:
+            entry = None
         if not isinstance(entry, dict):
             entry = {"count": 0, "first_deferred_at": now, "alerted_at": None}
         entry["count"] = int(entry.get("count") or 0) + 1

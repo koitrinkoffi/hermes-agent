@@ -1430,6 +1430,29 @@ STALE_CRON_TIMEZONE_MIGRATION = "timezone_migration"
 STALE_CRON_EXPR_EDIT = "expr_edit"
 
 
+def _gpu_deferral_pending(job: Dict[str, Any]) -> bool:
+    """True when the GPU arbiter deferred this job and it has not run since.
+
+    LOCAL MOD (hermes-mods). ``defer_job_for_gpu`` stamps ``gpu_deferred_at``;
+    a run after that stamp (``last_run_at``) closes the episode. A day-old stamp
+    is ignored so a forgotten one can never disable the stale-schedule guard.
+    """
+    try:
+        deferred_at = float(job.get("gpu_deferred_at") or 0)
+    except (TypeError, ValueError):
+        return False
+    if not deferred_at or time.time() - deferred_at > 86400:
+        return False
+    last_run = job.get("last_run_at")
+    if last_run:
+        try:
+            if datetime.fromisoformat(str(last_run)).timestamp() >= deferred_at:
+                return False
+        except (TypeError, ValueError):
+            pass
+    return True
+
+
 def _classify_stale_cron_next_run(
     schedule: Dict[str, Any],
     raw_next_run_dt: datetime,
@@ -3884,6 +3907,28 @@ def heartbeat_fire_claim(job_id: str, *, expected_owner: str) -> bool:
         )
 
 
+def fire_fence_busy(job_id: str) -> bool:
+    """True when this process currently holds this job's local fire fence.
+
+    LOCAL MOD (hermes-mods, 2026-10-15). The run's own delivery holds the fence
+    across the network send; a Telegram delivery of a long report took 40 s,
+    the heartbeat thread gave up on the fence after 30 s, and heartbeat_fire_claim
+    returned False, so a run that had completed and delivered was recorded as
+    « Interrupted by shutdown ». The heartbeat loop asks this before believing a
+    False: a busy fence is a transient failure, not a lost claim.
+    """
+    cron_dir = _current_cron_store().cron_dir
+    lock_key = f"{cron_dir.resolve()}::{job_id}"
+    with _fire_fence_locks_guard:
+        local_lock = _fire_fence_locks.get(lock_key)
+    if local_lock is None:
+        return False
+    if local_lock.acquire(blocking=False):
+        local_lock.release()
+        return False
+    return True
+
+
 def _heartbeat_fire_claim_locked(job_id: str, *, expected_owner: str) -> bool:
     """Refresh an active ``fire_claim`` without extending another owner's lease.
 
@@ -4260,9 +4305,14 @@ def _get_due_jobs_locked() -> List[Dict[str, Any]]:
                 # moves a legacy instant off the lattice without the expression
                 # ever changing, and re-anchoring THAT silently swallowed a due
                 # occurrence. Classify first, and only the edit case skips.
+                # LOCAL MOD (hermes-mods, gpu_arbiter): a GPU deferral re-arms
+                # next_run_at one minute out, off the cron lattice on purpose.
+                # Without this exemption the guard read it as a jobs.json edit
+                # and re-anchored to the next day WITHOUT firing: every deferred
+                # fixed-time job lost its run (prospection-midi 2026-10-15).
                 stale_class = (
                     _classify_stale_cron_next_run(schedule, raw_next_run_dt, next_run_dt)
-                    if not manual_run and kind == "cron"
+                    if not manual_run and kind == "cron" and not _gpu_deferral_pending(job)
                     else STALE_CRON_MATCH
                 )
                 if stale_class == STALE_CRON_EXPR_EDIT:

@@ -193,3 +193,41 @@ def test_stale_edit_without_manual_marker_still_reanchors(temp_home, monkeypatch
     after = get_job(jid)
     assert after["next_run_at"] != _SATURDAY_0700.isoformat()
     assert "manual_run_at" not in after
+
+
+# ── LOCAL MOD (hermes-mods): a GPU deferral is not a jobs.json edit ────────
+
+
+def test_gpu_deferred_job_fires_instead_of_being_reanchored(temp_home, monkeypatch):
+    """prospection-midi 2026-10-15: deferred at 11:00, re-armed to 11:01:36,
+    then re-anchored to the next day without firing. A pending GPU deferral
+    must fire at its re-armed instant."""
+    import time as _t
+    from cron.jobs import get_due_jobs, load_jobs, save_jobs
+
+    rearmed = datetime.fromisoformat("2026-08-24T07:01:36+00:00")
+    monkeypatch.setattr("cron.jobs._hermes_now", lambda: rearmed + timedelta(seconds=20))
+    jid = _write_cron_job("0 7 * * 1-5", rearmed)
+    jobs = load_jobs()
+    for j in jobs:
+        if j["id"] == jid:
+            j["gpu_deferred_at"] = _t.time() - 60
+    save_jobs(jobs)
+
+    assert jid in [j["id"] for j in get_due_jobs()]
+
+
+def test_a_closed_gpu_deferral_no_longer_shields_an_edit(temp_home, monkeypatch):
+    import time as _t
+    from cron.jobs import get_due_jobs, load_jobs, save_jobs
+
+    monkeypatch.setattr("cron.jobs._hermes_now", lambda: _SATURDAY_0700 + timedelta(seconds=30))
+    jid = _write_cron_job("0 7 * * 1-5", _SATURDAY_0700)
+    jobs = load_jobs()
+    for j in jobs:
+        if j["id"] == jid:
+            j["gpu_deferred_at"] = _t.time() - 3600
+            j["last_run_at"] = datetime.fromtimestamp(_t.time() - 60).astimezone().isoformat()
+    save_jobs(jobs)
+
+    assert jid not in [j["id"] for j in get_due_jobs()]

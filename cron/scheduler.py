@@ -720,6 +720,7 @@ from cron.jobs import (
     clear_run_claim,
     get_due_jobs,
     heartbeat_fire_claim,
+    fire_fence_busy,
     heartbeat_run_claim,
     mark_job_run,
     save_job_output,
@@ -7346,6 +7347,10 @@ def _run_with_fire_claim_heartbeat(job: dict, run) -> bool:
         while not stop.wait(_RUN_CLAIM_HEARTBEAT_SECONDS):
             try:
                 if not heartbeat_fire_claim(job_id, expected_owner=owner):
+                    # LOCAL MOD (hermes-mods): False also means "fence busy"
+                    # (our own delivery holds it); that is transient, not lost.
+                    if fire_fence_busy(job_id):
+                        raise TimeoutError("fire fence busy")
                     lost_ownership.set()
                     logger.warning(
                         "Job '%s': fire claim ownership lost; interrupting stale run",
