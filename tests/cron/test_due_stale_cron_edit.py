@@ -231,3 +231,23 @@ def test_a_closed_gpu_deferral_no_longer_shields_an_edit(temp_home, monkeypatch)
     save_jobs(jobs)
 
     assert jid not in [j["id"] for j in get_due_jobs()]
+
+
+def test_gpu_deferred_oneshot_is_not_wedged_by_its_run_claim(temp_home, monkeypatch):
+    """test-brief-check 2026-10-15: a deferred one-shot kept its run_claim and
+    was skipped forever once past the one-shot grace window."""
+    from cron.jobs import create_job, defer_job_for_gpu, get_job, load_jobs, save_jobs
+
+    from datetime import timezone
+    soon = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(microsecond=0).isoformat()
+    job = create_job(prompt="x", schedule=soon, name="once")
+    jobs_ = load_jobs()
+    for j in jobs_:
+        if j["id"] == job["id"]:
+            j["run_claim"] = {"at": "2026-08-24T07:00:05+00:00", "by": "host:1"}
+            j["fire_claim"] = {"at": "2026-08-24T07:00:05+00:00", "by": "host:1"}
+    save_jobs(jobs_)
+
+    assert defer_job_for_gpu(job["id"], 60)
+    stored = get_job(job["id"])
+    assert stored["run_claim"] is None and stored["fire_claim"] is None

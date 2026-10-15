@@ -2329,6 +2329,13 @@ def defer_job_for_gpu(job_id: str, delay_seconds: float, *, rearm: bool = True) 
                 )
                 job["next_run_at"] = retry_at.isoformat()
             job["fire_claim"] = None
+            # A one-shot also carries a run_claim (claim_dispatch). Left behind,
+            # the due scan reads it as "a run may be in flight" and, once past
+            # the 120 s one-shot grace, skips the job forever: a deferred
+            # one-shot never ran (test-brief-check 2026-10-15). Same reasoning
+            # as fire_claim: it was taken for a run that is not happening.
+            if job.get("schedule", {}).get("kind") == "once":
+                job["run_claim"] = None
             job["gpu_deferred_at"] = _time.time()
             jobs[i] = job
             save_jobs(jobs)
