@@ -647,11 +647,11 @@ class TestCatalogListing:
         assert result.listing_form in {"names", "groups", "mixed"}
 
     def test_short_desc_first_sentence_and_clip(self):
-        from tools.tool_search import _short_desc
+        from tools.tool_search import _CATALOG_DESC_CHARS, _short_desc
         assert _short_desc("Open an issue. Second sentence dropped.") == "Open an issue."
         long = "word " * 40
         s = _short_desc(long)
-        assert len(s) <= 61  # 60 + ellipsis char
+        assert len(s) <= _CATALOG_DESC_CHARS + 1  # limit + ellipsis char
         assert s.endswith("…")
         assert _short_desc("") == ""
 

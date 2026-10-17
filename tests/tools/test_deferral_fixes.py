@@ -209,8 +209,9 @@ class TestShortDescSentenceBoundary:
         assert s == "What does this do?"
 
     def test_long_text_still_clips_with_ellipsis(self):
+        from tools.tool_search import _CATALOG_DESC_CHARS
         s = _short_desc("word " * 40)
-        assert len(s) <= 61
+        assert len(s) <= _CATALOG_DESC_CHARS + 1
         assert s.endswith("…")
 
     def test_empty_is_empty(self):
