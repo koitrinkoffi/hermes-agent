@@ -2128,9 +2128,12 @@ DEFAULT_CONFIG = {
 
     # Local mod: Atlas, Koitrin's folder of facts. ``index`` puts one line per
     # note (path, description, ## headings) right after SOUL.md, rebuilt with
-    # the system prompt; ``path`` is where the folder lives.
+    # the system prompt; ``path`` is where the folder lives; ``every_turn``
+    # repeats the index at the end of each turn (ephemeral, ~1k tokens), since
+    # in a long conversation the copy after SOUL.md is too far up.
     "atlas": {
         "index": True,
+        "every_turn": True,
         "path": "~/atlas",
     },
 

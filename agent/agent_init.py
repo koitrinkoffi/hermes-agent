@@ -2042,6 +2042,7 @@ def init_agent(
         _atlas_cfg = {}
     agent._atlas_index = bool(_atlas_cfg.get("index", True))
     agent._atlas_path = str(_atlas_cfg.get("path") or "~/atlas")
+    agent._atlas_every_turn = bool(_atlas_cfg.get("every_turn", True))
 
     # Tool-use enforcement config: "auto" (default — matches hardcoded
     # model list), true (always), false (never), or list of substrings.

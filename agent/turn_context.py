@@ -1518,6 +1518,25 @@ def build_turn_context(
     except Exception as exc:
         logger.warning("pre_llm_call hook failed: %s", exc)
 
+    # Local mod: the Atlas index again at the end, on every turn. In a long
+    # conversation the copy after SOUL.md sits far up and Hermes trusts the
+    # history instead (measured 2026-10-17: Atlas opened 6/6 with this, 0/5
+    # without). Ephemeral like plugin context; same agents as the SOUL copy.
+    if getattr(agent, "_atlas_every_turn", False) and (
+        agent.load_soul_identity or not agent.skip_context_files
+    ):
+        try:
+            from agent.atlas_index import render as _render_atlas_index
+            _atlas_text = _render_atlas_index(agent._atlas_path)
+            if _atlas_text:
+                plugin_user_context = (
+                    plugin_user_context + "\n\n" + _atlas_text
+                    if plugin_user_context
+                    else _atlas_text
+                )
+        except Exception as exc:
+            logger.debug("Atlas index (every turn) skipped: %s", exc)
+
     # Gateway must-deliver notes (auto-reset note, first-contact intro,
     # voice-channel change) ride the same user-message injection channel as
     # plugin context so the ephemeral system prompt can stay byte-stable.
