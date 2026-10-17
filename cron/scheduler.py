@@ -7422,31 +7422,6 @@ def _gpu_arbiter_module():
         return None
 
 
-def _gpu_execution_is_tick_fired(execution_id: str) -> bool:
-    """True when this fire came from the ticker rather than a manual run.
-
-    The distinction decides the deferral shape, and it is a property of the
-    INVOCATION, not of the job -- which is why no per-job list is needed and
-    every future cron inherits the right behaviour for free:
-
-      * ticker ("builtin"/provider) -> next_run_at was already advanced by
-        advance_next_runs(), so standing down must ALSO re-arm or the
-        occurrence is lost.
-      * manual ("direct", e.g. the Popen in mailflow_watch.py) -> there is a
-        live caller that re-drives on its own next tick, so refusing is
-        enough and re-arming would fight the caller's own schedule.
-    """
-    try:
-        from cron.executions import get_execution
-
-        execution = get_execution(execution_id) or {}
-        return str(execution.get("source") or "").strip().lower() != "direct"
-    except Exception:
-        # Unknown provenance: re-arm. Losing an occurrence is worse than an
-        # extra retry a minute later.
-        return True
-
-
 def _gpu_stamp_deferral_note(job: dict) -> None:
     """End this job's deferral episode now that it is actually running.
 
@@ -7486,16 +7461,17 @@ def _gpu_defer_job(job: dict, execution_id: str, reason: str, adapters=None, loo
         count,
     )
 
-    # Always release the fire claim; only a tick-fired occurrence needs
-    # re-arming (a manual caller re-drives on its own schedule).
+    # Release the fire claim and re-arm, for a manual run too. A manual run
+    # used to be refused only, on the idea that its caller re-drives it, but
+    # linkedin_watch.py ticks every 2 h: its processor, deferred at 10:00 and
+    # at 12:00 on 2026-10-16, ran only at 14:00 and six replies waited four
+    # hours for a card. Re-arming is safe: the ticker retries each minute
+    # until the gate admits it, and the run recomputes next_run_at from the
+    # schedule, which clears the retry.
     try:
         from cron.jobs import defer_job_for_gpu
 
-        defer_job_for_gpu(
-            job["id"],
-            _GPU_DEFER_RETRY_SECONDS,
-            rearm=_gpu_execution_is_tick_fired(execution_id),
-        )
+        defer_job_for_gpu(job["id"], _GPU_DEFER_RETRY_SECONDS)
     except Exception:
         logger.warning(
             "Job '%s': GPU deferral could not update the job record", name, exc_info=True

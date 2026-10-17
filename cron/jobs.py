@@ -2305,9 +2305,9 @@ def defer_job_for_gpu(job_id: str, delay_seconds: float, *, rearm: bool = True) 
     this occurrence, and leaving it behind would make the re-armed occurrence
     look like it was already being fired.
 
-    ``rearm=False`` is the manual-run case (``hermes cron run``, e.g. the
-    Popen in mailflow_watch.py): the caller re-drives on its own schedule, so
-    moving ``next_run_at`` would fight it. The fire claim is cleared on BOTH
+    A manual run (``hermes cron run``, e.g. the Popen in linkedin_watch.py)
+    is re-armed too since 2026-10-17: its caller may not come back for hours.
+    ``rearm=False`` only clears the claims. The fire claim is cleared on BOTH
     paths regardless -- it was taken to fire an occurrence that is not going
     to happen, and leaving it behind makes the next fire look like a
     double-fire until the claim heartbeat grace expires.
