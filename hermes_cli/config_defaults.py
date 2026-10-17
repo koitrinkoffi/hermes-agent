@@ -2126,6 +2126,14 @@ DEFAULT_CONFIG = {
         },
     },
 
+    # Local mod: Atlas, Koitrin's folder of facts. ``index`` puts one line per
+    # note (path, description, ## headings) right after SOUL.md, rebuilt with
+    # the system prompt; ``path`` is where the folder lives.
+    "atlas": {
+        "index": True,
+        "path": "~/atlas",
+    },
+
     # Persistent memory -- bounded curated memory injected into system prompt
     "memory": {
         "memory_enabled": True,

@@ -2036,6 +2036,13 @@ def init_agent(
     except Exception:
         pass
 
+    # Local mod: Atlas index right after SOUL.md (agent/atlas_index.py).
+    _atlas_cfg = _agent_cfg.get("atlas", {})
+    if not isinstance(_atlas_cfg, dict):
+        _atlas_cfg = {}
+    agent._atlas_index = bool(_atlas_cfg.get("index", True))
+    agent._atlas_path = str(_atlas_cfg.get("path") or "~/atlas")
+
     # Tool-use enforcement config: "auto" (default — matches hardcoded
     # model list), true (always), false (never), or list of substrings.
     _agent_section = _agent_cfg.get("agent", {})

@@ -509,6 +509,16 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
         # Fallback to hardcoded identity
         stable_parts.append(DEFAULT_AGENT_IDENTITY)
 
+    # Local mod: the Atlas index follows SOUL.md, so it reaches exactly the
+    # agents that carry Koitrin's identity (gateway, CLI, cron) and never the
+    # subagents, which work from their brief. Read errors never block a prompt.
+    if _soul_loaded and getattr(agent, "_atlas_index", False):
+        try:
+            from agent.atlas_index import render as _render_atlas_index
+            stable_parts.append(_render_atlas_index(agent._atlas_path))
+        except Exception as e:
+            logger.debug("Atlas index skipped: %s", e)
+
     # Pointer to the docs (and, when it exists, the hermes-agent skill) for
     # user questions about Hermes itself. The skill_view() pointer is a
     # dangling reference in two cases — no skill tools in the toolset
