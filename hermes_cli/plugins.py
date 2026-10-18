@@ -3787,10 +3787,13 @@ class PluginManager:
         # ``re.Pattern``, or a constraint dict); ``callback`` is an async
         # function with the slack_bolt signature ``(ack, body, action)``.
         self._slack_action_handlers: List[tuple] = []
-        # In-flight / recently-timed-out hook callbacks. Keyed by
-        # (hook_name, id(cb)) so a stuck policy hook cannot spawn a new
-        # abandoned daemon thread on every subsequent fire.
-        self._hook_running_callbacks: Dict[tuple, object] = {}
+        # Abandoned (timed-out, still running) / recently-timed-out hook
+        # callbacks. Keyed by (hook_name, id(cb)) so a stuck policy hook cannot
+        # spawn a new abandoned daemon thread on every subsequent fire.
+        # LOCAL MOD 2026-10-18: only TIMED-OUT runs are tracked (was: every
+        # in-flight run), so concurrent fires of a healthy callback from
+        # parallel tool batches / subagents run instead of being skipped.
+        self._hook_abandoned_callbacks: Dict[tuple, Set[object]] = {}
         self._hook_timeout_suppressed_until: Dict[tuple, float] = {}
         self._hook_timeout_lock = threading.Lock()
         self._hook_timeout_suppression_seconds = _HOOK_TIMEOUT_SUPPRESSION_SECONDS
@@ -4184,7 +4187,7 @@ class PluginManager:
             self._platform_handler_factories.clear()
             self._context_engine = None
             with self._hook_timeout_lock:
-                self._hook_running_callbacks.clear()
+                self._hook_abandoned_callbacks.clear()
                 self._hook_timeout_suppressed_until.clear()
             self._discovered = False
         else:
@@ -5629,32 +5632,42 @@ class PluginManager:
                         suppressed_until = self._hook_timeout_suppressed_until.get(
                             callback_key
                         )
-                        running = callback_key in self._hook_running_callbacks
+                        # LOCAL MOD 2026-10-18: skip only while an EARLIER
+                        # run timed out (suppression window, or its abandoned
+                        # worker still running). A concurrent healthy run of
+                        # the same callback no longer counts.
+                        stuck = bool(self._hook_abandoned_callbacks.get(callback_key))
                         if (
                             suppressed_until is not None and suppressed_until > now
-                        ) or running:
+                        ) or stuck:
                             logger.warning(
-                                "Hook '%s' callback %s skipped after previous "
-                                "timeout or while still running",
+                                "Hook '%s' callback %s skipped: an earlier call "
+                                "timed out%s",
                                 hook_name,
                                 callback_name,
+                                " and is still running" if stuck else "",
                             )
                             if fail_closed:
                                 results.append(_pre_tool_call_timeout_block())
                             continue
                         if suppressed_until is not None:
                             self._hook_timeout_suppressed_until.pop(callback_key, None)
-                        self._hook_running_callbacks[callback_key] = token
 
                     context = contextvars.copy_context()
                     done = threading.Event()
                     outcome: Dict[str, Any] = {}
                     failure: Dict[str, Exception] = {}
+                    # Guarded by _hook_timeout_lock: "finished" set by the
+                    # worker, "abandoned" by the caller on timeout. Whoever
+                    # comes second sees the other's flag, so a worker that
+                    # ends right at the deadline never leaves a stale entry.
+                    run_state: Dict[str, bool] = {}
 
                     def _runner(
                         _cb: Callable[..., Any] = cb,
                         _key: tuple = callback_key,
                         _token: object = token,
+                        _state: Dict[str, bool] = run_state,
                     ) -> None:
                         try:
                             # Route through _invoke_hook_callback so the
@@ -5667,8 +5680,13 @@ class PluginManager:
                             failure["exc"] = exc
                         finally:
                             with self._hook_timeout_lock:
-                                if self._hook_running_callbacks.get(_key) is _token:
-                                    self._hook_running_callbacks.pop(_key, None)
+                                _state["finished"] = True
+                                if _state.get("abandoned"):
+                                    tokens = self._hook_abandoned_callbacks.get(_key)
+                                    if tokens is not None:
+                                        tokens.discard(_token)
+                                        if not tokens:
+                                            self._hook_abandoned_callbacks.pop(_key, None)
                             done.set()
 
                     thread = threading.Thread(
@@ -5677,13 +5695,21 @@ class PluginManager:
                         daemon=True,
                     )
                     thread.start()
+                    timed_out = False
                     if not done.wait(timeout=timeout):
                         # Do not join — that would reintroduce the #6622 hang.
                         with self._hook_timeout_lock:
-                            self._hook_timeout_suppressed_until[callback_key] = (
-                                time.monotonic()
-                                + self._hook_timeout_suppression_seconds
-                            )
+                            if not run_state.get("finished"):
+                                timed_out = True
+                                run_state["abandoned"] = True
+                                self._hook_abandoned_callbacks.setdefault(
+                                    callback_key, set()
+                                ).add(token)
+                                self._hook_timeout_suppressed_until[callback_key] = (
+                                    time.monotonic()
+                                    + self._hook_timeout_suppression_seconds
+                                )
+                    if timed_out:
                         logger.warning(
                             "Hook '%s' callback %s timed out after %gs — skipping",
                             hook_name,

@@ -1144,6 +1144,86 @@ class TestForceReloadSymmetry:
         assert elapsed < 5.0
         hold.set()
 
+    # LOCAL MOD 2026-10-18: concurrent fires of a healthy callback both run;
+    # only a real timeout makes later fires skip.
+
+    def _fire_concurrently(self, mgr, hook_name, n=2):
+        results = [None] * n
+
+        def _worker(i):
+            results[i] = mgr.invoke_hook(hook_name, tool_name="terminal", args={})
+
+        threads = [threading.Thread(target=_worker, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10.0)
+        return results
+
+    def test_concurrent_pre_tool_call_fires_both_run(self, monkeypatch):
+        monkeypatch.setattr(
+            "hermes_cli.plugins._resolve_hook_callback_timeout", lambda: 5.0
+        )
+        barrier = threading.Barrier(2, timeout=3.0)
+
+        def policy(**_kwargs):
+            barrier.wait()  # both runs must be in flight at the same time
+            return None
+
+        mgr = PluginManager()
+        mgr._hooks["pre_tool_call"] = [policy]
+        assert self._fire_concurrently(mgr, "pre_tool_call") == [[], []]
+
+    def test_concurrent_observer_fires_are_not_dropped(self, monkeypatch):
+        monkeypatch.setattr(
+            "hermes_cli.plugins._resolve_hook_callback_timeout", lambda: 5.0
+        )
+        barrier = threading.Barrier(3, timeout=3.0)
+        seen = []
+
+        def observer(**_kwargs):
+            barrier.wait()
+            seen.append(1)
+            return "seen"
+
+        mgr = PluginManager()
+        mgr._hooks["post_tool_call"] = [observer]
+        assert self._fire_concurrently(mgr, "post_tool_call", n=3) == [["seen"]] * 3
+        assert len(seen) == 3
+
+    def test_abandoned_worker_finishing_releases_callback(self, monkeypatch):
+        import time
+
+        monkeypatch.setattr(
+            "hermes_cli.plugins._resolve_hook_callback_timeout", lambda: 0.1
+        )
+        hold = threading.Event()
+        starts = []
+
+        def sometimes_slow(**_kwargs):
+            starts.append(1)
+            if len(starts) == 1:
+                hold.wait(timeout=10.0)
+            return "ok"
+
+        mgr = PluginManager()
+        mgr._hook_timeout_suppression_seconds = 0.0
+        mgr._hooks["pre_tool_call"] = [sometimes_slow]
+
+        from hermes_cli.plugins import _pre_tool_call_timeout_block
+
+        block = _pre_tool_call_timeout_block()
+        assert mgr.invoke_hook("pre_tool_call") == [block]  # real timeout
+        # Suppression window is 0 but the abandoned worker still runs: skip.
+        assert mgr.invoke_hook("pre_tool_call") == [block]
+        assert len(starts) == 1
+        hold.set()
+        deadline = time.monotonic() + 5.0
+        while mgr._hook_abandoned_callbacks and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert mgr.invoke_hook("pre_tool_call") == ["ok"]
+        assert len(starts) == 2
+
     def test_pre_tool_call_timeout_fail_closed(self, monkeypatch):
         """Timed-out pre_tool_call must return a block directive, not allow."""
         import time
