@@ -7569,13 +7569,17 @@ class TelegramAdapter(BasePlatformAdapter):
                     label = label_map.get(choice, "Resolved")
                     edit_text = f"{label} by {user_display}"
                 else:
-                    label = "⌛ Approval expired"
-                    edit_text = (
-                        f"{label} — no command was waiting. "
-                        f"It already timed out (and was denied) or was resolved elsewhere."
-                    )
+                    # LOCAL MOD 2026-10-18: say what happened and what to do.
+                    label = "⌛ Approval expired: nothing was done. Ask me again."
+                    edit_text = label
 
-                await query.answer(text=label)
+                # LOCAL MOD 2026-10-18: a late tap's callback query is often
+                # too old to answer ("Query is too old"); that must not skip
+                # the edit below, which is what tells the user the outcome.
+                try:
+                    await query.answer(text=label)
+                except Exception as exc:
+                    logger.debug("Telegram approval callback answer failed: %s", exc)
 
                 # Edit message to show decision, remove buttons
                 try:
