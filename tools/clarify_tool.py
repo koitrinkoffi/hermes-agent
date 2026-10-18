@@ -441,22 +441,16 @@ def check_clarify_requirements() -> bool:
 CLARIFY_SCHEMA = {
     "name": "clarify",
     "description": (
-        "Ask the user one or more questions when you need a decision, "
-        "clarification, or feedback before proceeding. Pass every question "
-        f"in `questions` (1-{MAX_QUESTIONS} entries) — a single question is a "
-        "one-entry array, and several INDEPENDENT questions belong in ONE "
-        "call (one form beats a chain of clarify calls; if one answer would "
-        "change another question, ask separately). Per question: "
-        f"single-select (up to {MAX_CHOICES} choices — put your recommended "
-        "option FIRST, the UI marks it '(Recommended)' and auto-appends an "
-        "'Other' free-text row), multi-select (multi_select=true), or "
-        "open-ended (omit choices). Options go ONLY in `choices`, never "
-        "enumerated inside the question text (choices render as pickable "
-        "rows; options written into the question are dead prose the user "
-        "can't click). Result: {responses: [...]} in question order (plus "
-        "timed_out=true if the user stopped part-way). Prefer deciding "
-        "low-stakes questions yourself; don't use this for dangerous-command "
-        "confirmation (the terminal tool handles that)."
+        "Ask the user when you need a decision or missing information; "
+        f"decide low-stakes points yourself. Put up to {MAX_QUESTIONS} "
+        "INDEPENDENT questions in one call (ask a question separately if "
+        "another answer would change it). Each is single-choice (up to "
+        f"{MAX_CHOICES} `choices`, your recommendation FIRST: it is marked "
+        "Recommended and an 'Other' free-text row is added), multi-select "
+        "(multi_select=true) or free text (no choices). Options go only in "
+        "`choices`, never in the question text. Returns {responses: [...]} "
+        "in question order (timed_out=true if the user stopped part-way). "
+        "Not for confirming dangerous commands: terminal handles that."
     ),
     "parameters": {
         "type": "object",

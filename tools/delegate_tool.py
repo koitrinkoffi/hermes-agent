@@ -5649,40 +5649,26 @@ def _build_top_level_description() -> str:
         )
 
     return (
-        "Spawn subagents in isolated contexts; each gets its own conversation, "
-        "terminal session, and toolset, and only its final summary returns to "
-        "you. Pass every task in `tasks` — one entry spawns one subagent, "
-        "several run in parallel (limit in the tasks description).\n\n"
-        "Runs in the background: dispatch returns immediately with live "
-        "transcript paths, and the results (one message once ALL children "
-        "finish, one entry per task, in task order) re-enter the conversation "
-        "on their own. Do NOT "
-        "wait or poll; continue other work. While children run, `action` "
-        "(list/steer/stop) controls them live — steer when a transcript shows "
-        "a child drifting.\n\n"
-        "USE FOR: reasoning-heavy subtasks, work that would flood your context "
-        "with intermediate data, or independent parallel workstreams.\n"
-        "DO NOT USE FOR (use these instead):\n"
-        "- Mechanical multi-step work with no reasoning needed -> execute_code\n"
-        "- A single tool call -> call the tool directly\n"
-        "- Tasks needing user interaction -> subagents cannot ask questions\n"
-        "- Durable work that must survive this session -> cronjob_manage or "
-        "terminal(background=True, notify=True); /stop, /new, or "
-        "process exit discards running subagents.\n\n"
-        "RULES:\n"
-        "- Children know nothing of this conversation: pass everything needed "
-        "via 'context', including any required output language, tone, or "
-        "style (e.g. \"respond in Chinese\").\n"
-        "- Child summaries are SELF-REPORTS, not verified facts: a child "
-        "claiming \"uploaded successfully\" or \"file written\" may be wrong. "
-        "For external side effects (uploads, remote writes, publishing), "
-        "require a verifiable handle (URL, ID, absolute path) and verify it "
-        "yourself — fetch the URL, stat the file, read back the content — "
-        "before telling the user the operation succeeded.\n"
-        + restrictions_rule +
-        "- Child model IS selectable per call via 'model' (top-level, or per "
-        "task inside 'tasks'). Omit it and children inherit delegation.model "
-        "from config.yaml, else the parent model and its fallback chain."
+        "Spawn subagents with isolated context: each gets its own conversation, "
+        "terminal and tools, and only its final summary comes back. One `tasks` "
+        "entry = one subagent; several run in parallel.\n\n"
+        "Runs in the background: the call returns at once with transcript "
+        "paths, and the results (one message, in task order) re-enter the "
+        "conversation by themselves. Do not wait or poll. While children run, "
+        "`action` list/steer/stop controls them.\n\n"
+        "Use for reasoning-heavy subtasks, work that would flood your context, "
+        "or independent parallel workstreams. Not for: mechanical multi-step "
+        "work (execute_code), a single tool call (call it), anything needing "
+        "the user (children cannot ask), work that must outlive this session "
+        "(cronjob_manage, or terminal background+notify; /stop, /new and exit "
+        "kill children).\n\n"
+        "Children know nothing of this conversation: put every needed fact in "
+        "`context`, including the output language (e.g. \"respond in "
+        "Chinese\"). Their summaries are SELF-REPORTS: for uploads, remote "
+        "writes or publishing, require a URL, ID or path and check it yourself "
+        "before telling the user it worked. Children run on delegation.provider/"
+        "model from config, else your model; `model` overrides it.\n"
+        + restrictions_rule
     )
 
 
@@ -5693,10 +5679,8 @@ def _build_tasks_param_description() -> str:
     except Exception:
         max_children = _DEFAULT_MAX_CONCURRENT_CHILDREN
     return (
-        f"The task(s), up to {max_children} in parallel for this user (set "
-        "via delegation.max_concurrent_children). Each entry spawns one "
-        "subagent with isolated context and terminal session; a single task "
-        "is a one-entry array. Required when spawning."
+        f"One entry per subagent, up to {max_children} in parallel (a single "
+        "task is a one-entry array). Required to spawn."
     )
 
 
@@ -5758,30 +5742,23 @@ def _model_param_hint() -> str:
     candidates = _schema_model_candidates()
     if not candidates:
         return (
-            "Give a model id, or 'provider:model' (e.g. "
-            "'ollama-cloud:gemma4:31b') to route the child to another "
-            "configured provider."
+            "'provider:model' (e.g. 'ollama-cloud:gemma4:31b') routes to "
+            "another configured provider."
         )
     return (
-        "Available here: " + ", ".join(candidates) + ". Prefix with a provider "
-        "('ollama-cloud:gemma4:31b') to route the child to a different "
-        "configured provider."
+        "Available: " + ", ".join(candidates) + ". 'provider:model' (e.g. "
+        "'ollama-cloud:gemma4:31b') routes to another configured provider."
     )
 
 
 def _build_model_param_description(*, per_task: bool) -> str:
     """Compose the 'model' parameter description with the live model list."""
-    scope = (
-        "Model for THIS task, beating the top-level 'model'."
-        if per_task
-        else "Model for the subagent(s) spawned by this call only."
-    )
+    if per_task:
+        return "Model for THIS task, overriding the top-level `model`. Same values."
     return (
-        f"{scope} {_model_param_hint()} An unknown id is rejected up front "
-        "with the list of valid ones. Omit to inherit the configured "
-        "delegation model, else the parent's. Use it to match cost to the "
-        "work: a small fast model for mechanical extraction, a large one for "
-        "reasoning-heavy review."
+        f"Model for this call's children. {_model_param_hint()} Unknown ids "
+        "are rejected with the valid list. Omit to inherit the delegation "
+        "model (delegation.provider/model in config), else yours."
     )
 
 
@@ -5856,32 +5833,26 @@ DELEGATE_TASK_SCHEMA = {
                         "goal": {
                             "type": "string",
                             "description": (
-                                "What this subagent should accomplish. Be "
-                                "specific and self-contained — it knows "
-                                "nothing about your conversation history."
+                                "What this subagent must achieve, specific "
+                                "and self-contained."
                             ),
                         },
                         "context": {
                             "type": "string",
                             "description": (
-                                "Background THIS child needs: file paths, "
-                                "error messages, constraints. Each child "
-                                "sees only its own context — repeat shared "
-                                "background in every task that needs it."
+                                "Everything this child needs (paths, errors, "
+                                "constraints, output language). Children share "
+                                "nothing: repeat common background in each task."
                             ),
                         },
                         "output_schema": {
                             "type": "object",
                             "description": (
-                                "Optional JSON Schema this child's final "
-                                "answer must validate against (told to the "
-                                "child up front; parent validates with one "
-                                "bounded correction retry; result gains "
-                                "schema_valid, plus schema_errors on "
-                                "failure). Keep it forgiving — require only "
-                                "fields you will read. Omit it for a "
-                                "plain-text answer; never pass {} (an empty "
-                                "schema still forces a JSON answer)."
+                                "Optional JSON Schema the child's final answer "
+                                "must match (one correction retry; the result "
+                                "gains schema_valid, plus schema_errors on "
+                                "failure). Require only fields you will read. "
+                                "Omit it for a plain-text answer; never pass {}."
                             ),
                         },
                         "model": {
@@ -5891,9 +5862,9 @@ DELEGATE_TASK_SCHEMA = {
                         "agent_type": {
                             "type": "string",
                             "description": (
-                                "Per-task agent type, beating the top-level "
-                                "'agent_type'. Synchronous execution is decided "
-                                "by the TOP-LEVEL type only."
+                                "Agent type for THIS task, overriding the "
+                                "top-level one (sync mode follows the "
+                                "top-level type only)."
                             ),
                         },
                     },
@@ -5915,28 +5886,24 @@ DELEGATE_TASK_SCHEMA = {
                 "type": "string",
                 "enum": ["spawn", "list", "steer", "stop"],
                 "description": (
-                    "Default 'spawn'. Live control of running children: "
-                    "'list' = ids/goals/status/transcripts; 'steer' = queue "
-                    "course-correction text into one child (subagent_id + "
-                    "message) without stopping it; 'stop' = end one child "
-                    "early (subagent_id; partial result still returns). "
-                    "Control actions return immediately; goal/tasks are "
-                    "ignored unless spawning."
+                    "'spawn' (default). 'list' = ids, goals, status, "
+                    "transcripts. 'steer' = send `message` to one running "
+                    "child (subagent_id). 'stop' = end one child early; its "
+                    "partial result still returns."
                 ),
             },
             "subagent_id": {
                 "type": "string",
                 "description": (
-                    "Target for action='steer'/'stop' (ids from the spawn "
-                    "response or action='list')."
+                    "Child id for steer/stop (from the spawn result or "
+                    "action='list')."
                 ),
             },
             "message": {
                 "type": "string",
                 "description": (
-                    "For action='steer': the course correction, appended to "
-                    "the child's next tool result mid-run. Be directive and "
-                    "specific."
+                    "For steer: the correction, delivered with the child's "
+                    "next tool result. Be specific."
                 ),
             },
             # Local mod: per-call child model + named agent types. Kept
@@ -5950,15 +5917,12 @@ DELEGATE_TASK_SCHEMA = {
             "agent_type": {
                 "type": "string",
                 "description": (
-                    "Named subagent type defined in ~/.hermes/agents/<name>.md "
-                    "(e.g. 'writer', 'reader'). Replaces the child's generic "
-                    "scaffold with the type's own prompt, applies its tool "
-                    "whitelist ('none' = pure text-in/text-out child) and its "
-                    "default model, and — when the type sets sync — runs the "
-                    "delegation synchronously so the child's text comes back "
-                    "directly as this tool call's result. Unknown names are "
-                    "rejected with the list of defined types. Omit for a "
-                    "generic subagent."
+                    "Named type from ~/.hermes/agents/<name>.md (e.g. "
+                    "'writer', 'reader'): its own prompt, tool whitelist "
+                    "('none' = text only) and default model; a sync type "
+                    "returns the child's text as this call's result. Unknown "
+                    "names are rejected with the list. Omit for a generic "
+                    "subagent."
                 ),
             },
         },

@@ -2318,27 +2318,21 @@ def _resolve_child_cwd(mode: str, staging_dir: str, task_id: str = "") -> str:
 # Ordered to match the canonical display order.
 _TOOL_DOC_LINES = [
     ("web_search",
-     "  web_search(query: str, limit: int = 5) -> dict\n"
-     "    Returns {\"data\": {\"web\": [{\"url\", \"title\", \"description\"}, ...]}}"),
+     "  web_search(query, limit=5) -> {\"data\": {\"web\": [{url, title, description}]}}"),
     ("web_extract",
-     "  web_extract(urls: list[str], char_limit: int = None) -> dict\n"
-     "    Returns {\"results\": [{\"url\", \"title\", \"content\", \"error\"}, ...]} where content is markdown.\n"
-     "    No LLM summarization. Pages over char_limit (default 15000) are head+tail truncated; full text stored on disk (path in the content footer)."),
+     "  web_extract(urls: list, char_limit=15000) -> {\"results\": [{url, title, content, error}]}: "
+     "markdown, no summary; long pages cut head+tail, full text path in the footer"),
     ("read_file",
-     "  read_file(path: str, offset: int = 1, limit: int = 2000) -> dict\n"
-     "    Lines are 1-indexed. Returns {\"content\": \"...\", \"total_lines\": N}"),
+     "  read_file(path, offset=1, limit=2000) -> {content, total_lines}"),
     ("write_file",
-     "  write_file(path: str, content: str) -> dict\n"
-     "    Always overwrites the entire file."),
+     "  write_file(path, content): overwrites the whole file"),
     ("search_files",
-     "  search_files(pattern: str, target=\"content\", path=\".\", file_glob=None, limit=50, order=\"discovery\") -> dict\n"
-     "    target: \"content\" (search inside files) or \"files\" (find files by name). Returns {\"matches\": [...]}"),
+     "  search_files(pattern, target=\"content\"|\"files\", path=\".\", file_glob=None, limit=50, "
+     "order=\"discovery\") -> {matches}"),
     ("patch",
-     "  patch(path: str, old_string: str, new_string: str, replace_all: bool = False) -> dict\n"
-     "    Replaces old_string with new_string in the file."),
+     "  patch(path, old_string, new_string, replace_all=False)"),
     ("terminal",
-     "  terminal(command: str, timeout=None, workdir=None) -> dict\n"
-     "    Foreground only (no background/pty). Returns {\"output\": \"...\", \"exit_code\": N}"),
+     "  terminal(command, timeout=None, workdir=None) -> {output, exit_code}: foreground only"),
 ]
 
 
@@ -2379,17 +2373,11 @@ def build_execute_code_schema(enabled_sandbox_tools: set = None,
     # terminal()'s filesystem/interpreter; strict mode retains the isolated
     # temp-dir staging and hermes-agent's own python.
     if mode == "strict":
-        cwd_note = (
-            "Scripts run in their own temp dir, not the session's CWD — use absolute paths "
-            "(os.path.expanduser('~/.hermes/.env')) or terminal()/read_file() for user files."
-        )
+        cwd_note = "Runs in a temp dir: use absolute paths."
     else:
         cwd_note = (
-            "Scripts run in the session's working directory. Interpreter: "
-            "the project's activated venv/conda python when one is active "
-            "(VIRTUAL_ENV/CONDA_PREFIX — matches terminal()); otherwise "
-            "Hermes's own python (the common case — stdlib plus Hermes's "
-            "deps; check `import x` before relying on project packages)."
+            "Runs in the session cwd with the active venv's python, else "
+            "Hermes's own (stdlib + Hermes deps: try `import x` first)."
         )
 
     # Session kernels are always on (kernel_mode retired in #96787):
@@ -2398,26 +2386,19 @@ def build_execute_code_schema(enabled_sandbox_tools: set = None,
     # a kernel fail open to per-call silently — not worth schema words;
     # the result's `kernel` field tells the truth per call.
     description = (
-        "Run Python that calls Hermes tools programmatically. Use when you "
-        "need 3+ tool calls with logic between them: filtering/reducing "
-        "large outputs before they enter context, branching, or loops "
-        "(N pages/files, retry on failure). Use normal tool calls for "
-        "single calls, results you must reason over in full, or anything "
-        "needing user interaction.\n\n"
-        "Calls run in a persistent session kernel: variables, imports, and "
-        "loaded data survive across execute_code calls, so build on earlier "
-        "work instead of re-loading it. A timed-out or interrupted call "
-        "loses that state.\n\n"
-        f"Available via `from hermes_tools import ...`:\n\n"
-        f"{tool_lines}\n\n"
-        "Limits: 5-minute timeout, max 50 tool calls per call. Stdout over "
-        "50KB shows head/tail inline; the FULL text is auto-saved to a file "
-        "whose path rides in the result.\n\n"
-        f"{cwd_note}\n\n"
-        "Built-in helpers (no import): json_parse(text) — tolerant "
-        "json.loads for terminal() output; shell_quote(s) — shlex.quote for "
-        "dynamic shell args; retry(fn, max_attempts=3, delay=2) — "
-        "exponential backoff."
+        "Run Python that calls Hermes tools, for 3+ calls with logic between "
+        "them: filter big outputs before they reach your context, loop over "
+        "pages/files, retry. Use normal calls for a single call, results you "
+        "must read in full, or anything needing the user.\n\n"
+        "A persistent session kernel keeps variables, imports and data across "
+        "calls, until a timeout, an interruption or reset=true.\n\n"
+        "`from hermes_tools import ...`:\n"
+        f"{tool_lines}\n"
+        "Helpers, no import: json_parse(text), shell_quote(s), "
+        "retry(fn, max_attempts=3, delay=2).\n\n"
+        "Limits: 5 min and 50 tool calls per run; stdout over 50KB is cut to "
+        "head+tail, full text saved (path in the result). "
+        f"{cwd_note}"
     )
 
     return {
@@ -2429,9 +2410,8 @@ def build_execute_code_schema(enabled_sandbox_tools: set = None,
                 "code": {
                     "type": "string",
                     "description": (
-                        "Python code to execute. Import tools with "
-                        f"`from hermes_tools import {import_str}` "
-                        "and print your final result to stdout."
+                        f"Python to run. Import tools from hermes_tools ({import_str}); "
+                        "print the result to stdout."
                     ),
                 },
                 "reset": {

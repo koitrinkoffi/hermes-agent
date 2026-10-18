@@ -1142,15 +1142,11 @@ import sys
 
 
 # Tool description for LLM
-TERMINAL_TOOL_DESCRIPTION = """Execute shell commands. The host OS, shell, and terminal backend are stated in your environment section — write commands for THAT platform. Filesystem, current working directory, and exported environment variables persist between calls.
+TERMINAL_TOOL_DESCRIPTION = """Run shell commands for the platform named in your environment section. cwd, files and exported environment variables persist between calls: activate a virtualenv once per session, not per command.
 
-Do NOT use cat/head/tail (use read_file), grep/rg/find/ls (use search_files), sed/awk (use patch), or echo/heredoc file creation (use write_file). Reserve terminal for: builds, installs, git, processes, scripts, network, package managers — anything that needs a shell. Output is auto-truncated with the full text saved to a file — never pipe through tail/head to shorten it.
-Environment state persists: activate a virtualenv or export variables once per session, not before every command.
+Not for cat/head/tail (read_file), grep/rg/find/ls (search_files), sed/awk (patch) or echo/heredoc into files (write_file). Use it for builds, installs, git, processes, scripts, network. Long output is truncated and saved to a file: never pipe through head/tail.
 
-Foreground (default): returns INSTANTLY when the command finishes, even with a high timeout — set timeout generously for long builds.
-Background: set background=true (returns a session_id); add notify=true for bounded tasks, leave silent only for servers/daemons that never exit. After starting a server, verify readiness with a health check in a separate call (no blind sleep loops); manage with process_manage(action="poll"/"wait").
-Working directory: use 'workdir' for per-command cwd; when a command changes the session cwd (cd, pushd), trust the result's "cwd" field instead of prefixing every command with 'cd'.
-PTY: pty=true + background=true for interactive CLIs (they hang without a terminal); drive them with process_manage(action="write"/"submit"). Local backend only.
+Foreground returns as soon as the command ends, so set timeout generously. background=true returns a session_id: add notify=true for anything that ends, check a server with a separate health-check call (no sleep loops), and manage it with process_manage (poll/wait/log/kill; write/submit for pty=true sessions, local backend only). If a command changes directory, trust the result's `cwd` field.
 """
 
 # Global state for environment lifecycle management
@@ -4184,12 +4180,12 @@ TERMINAL_SCHEMA = {
             },
             "background": {
                 "type": "boolean",
-                "description": "Run in the background, returning a session_id. Pair with notify=true for anything with a defined end (tests, builds, deploys) — without it the process runs silently. Only servers/watchers/daemons that never exit should stay silent. Short commands: prefer foreground with a generous timeout.",
+                "description": "Run in the background and return a session_id. Add notify=true for anything that ends (tests, builds, deploys); only never-ending servers stay silent.",
                 "default": False
             },
             "timeout": {
                 "type": "integer",
-                "description": f"Max seconds to wait (default: 180, foreground max: {FOREGROUND_MAX_TIMEOUT}). Returns INSTANTLY when command finishes — set high for long tasks, you won't wait unnecessarily. Foreground timeout above {FOREGROUND_MAX_TIMEOUT}s is rejected; use background=true for longer commands.",
+                "description": f"Max seconds (default 180; foreground max {FOREGROUND_MAX_TIMEOUT}, beyond that use background=true). Returns as soon as the command ends.",
                 "minimum": 1
             },
             "workdir": {
@@ -4198,11 +4194,11 @@ TERMINAL_SCHEMA = {
             },
             "pty": {
                 "type": "boolean",
-                "description": "With background=true: run in a pseudo-terminal for interactive CLI tools (Codex, Claude Code, Python REPL). Local backend only. Default: false.",
+                "description": "With background=true: pseudo-terminal for interactive CLIs (Codex, Claude Code, REPLs). Local backend only.",
                 "default": False
             },
             "notify": {
-                "description": "With background=true: notify=true fires exactly one notification when the process exits (the right choice for nearly every bounded task — builds, tests, deploys). notify=['pattern', ...] instead notifies when a line matches a pattern — ONLY for one-shot readiness signals on processes that never exit (e.g. ['Application startup complete']); rate-limited and auto-disabled if it over-fires. Omit for silent daemons.",
+                "description": "With background=true: true = one notification when the process exits (right for nearly every bounded task). A list of patterns = notify when an output line matches, only for readiness lines of never-ending processes (e.g. ['Application startup complete']); rate-limited.",
                 "anyOf": [
                     {"type": "boolean"},
                     {"type": "array", "items": {"type": "string"}}

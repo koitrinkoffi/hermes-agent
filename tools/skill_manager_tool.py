@@ -2136,8 +2136,7 @@ SKILL_MANAGE_SCHEMA = {
     # action/name/content/...) is still ACCEPTED by the handler for old
     # transcripts and staged-write replay, but no longer advertised.
     "description": (
-        "Create, update, or delete skills — your procedural memory for "
-        "recurring task types. The call is an operations array (a single "
+        "Only when Koitrin asks: create, update or delete a skill. The call is an operations array (a single "
         "edit is a list of one); it applies atomically — any failure rolls "
         "every touched skill back. Ops: create (full SKILL.md; lands in "
         f"{_display_create_dir()}; must precede that skill's other "

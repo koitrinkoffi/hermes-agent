@@ -763,11 +763,10 @@ SCHEMAS: Dict[str, Dict[str, Any]] = {
     "browser_read": {
         "name": "browser_read",
         "description": (
-            "Read the page as clean text (headings, paragraphs, lists, tables) - the right tool to READ "
-            "content, including long pages whose snapshot is truncated. Give a ref or CSS selector to read "
-            "only one element (e.g. a table or article). `filter` keeps only sections mentioning a word; "
-            "outline=true returns just the heading outline. Use browser_snapshot instead when you need "
-            "refs to click or type."
+            "Read the open page as clean text (headings, paragraphs, lists, tables): the tool to READ a page "
+            "you are driving, long ones included. A ref or CSS selector reads one element (a table, an "
+            "article); `filter` keeps sections mentioning a word; outline=true gives the headings only. "
+            "A URL you have not opened: web_extract. Refs to click or type: browser_snapshot."
         ),
         "parameters": {
             "type": "object",
@@ -785,8 +784,9 @@ SCHEMAS: Dict[str, Dict[str, Any]] = {
     "browser_find": {
         "name": "browser_find",
         "description": (
-            "Find ONE element by what a person sees (its role and name, visible text, label, placeholder...) "
-            "and act on it in one call - no snapshot needed first. Examples: by='role', value='button', "
+            "Find ONE element without a ref, by what a person sees (role and name, visible text, label, "
+            "placeholder...), and act on it in one call. With a ref: browser_click / browser_type; several "
+            "fields: browser_fill_form. Examples: by='role', value='button', "
             "name='Sign in'; by='label', value='Email', action='fill', text='me@x.com'; by='text', "
             "value='Accept all'. The result includes what changed on the page."
         ),
@@ -989,7 +989,7 @@ SCHEMAS.update({
     },
     "browser_eval": {
         "name": "browser_eval",
-        "description": "Run a JavaScript expression in the active tab (inside the iframe selected with browser_frame, if any) and return its value. Best for READING structured data in one call: collect a list of items as JSON, pull window.__NEXT_DATA__ / JSON-LD, count elements. Top-level await works. Do NOT use it to click, type, scroll or navigate (use browser_click / browser_type / browser_find / browser_navigate), to read plain page text (use browser_read), or to reach into iframes via contentDocument (use browser_frame).",
+        "description": "Run a JavaScript expression in the active tab (inside the iframe selected with browser_frame, if any) and return its value. Best for pulling structured data out of the DOM in one call: a list of items as JSON, window.__NEXT_DATA__ / JSON-LD, element counts. Top-level await works. Do NOT use it to click, type, scroll or navigate (use browser_click / browser_type / browser_find / browser_navigate), to read plain page text (use browser_read), or to reach into iframes via contentDocument (use browser_frame).",
         "parameters": {
             "type": "object",
             "properties": {
@@ -2223,11 +2223,10 @@ registry.register(
 SCHEMAS["browser_fill_form"] = {
     "name": "browser_fill_form",
     "description": (
-        "Fill a whole form in ONE call, then optionally submit it: each field by its ref (from the snapshot), "
-        "CSS selector, visible label or placeholder, with the text to enter (true/false ticks a checkbox; a "
-        "<select> gets the matching option). Submit with submit_ref (the button's ref), submit_text (the "
-        "button's text) or press_enter. Nothing is submitted if a field fails. The result shows what changed. "
-        "Prefer this to several browser_type calls - each extra call is a whole extra turn."
+        "Fill several fields in ONE call, then optionally submit. Each field by ref, CSS selector, label or "
+        "placeholder; value is text, true/false for a checkbox, or the option of a <select>. Submit with "
+        "submit_ref, submit_text or press_enter; nothing is submitted if a field fails. Returns what changed. "
+        "One field with a known ref: browser_type."
     ),
     "parameters": {
         "type": "object",
@@ -2272,8 +2271,8 @@ def _extend_navigate_schema() -> None:
     props = entry.schema.setdefault("parameters", {}).setdefault("properties", {})
     props.setdefault("read", {
         "type": "boolean",
-        "description": ("Also return the page as clean text (headings, paragraphs, tables) in `text` - use it "
-                        "when the task is to READ the page, instead of a separate browser_read call"),
+        "description": ("Also return the page as clean text in `text` (saves a browser_read call when the "
+                        "task is reading)."),
     })
 
 

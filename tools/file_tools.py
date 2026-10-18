@@ -2880,19 +2880,19 @@ def _is_openai_family_main() -> bool:
 
 SEARCH_FILES_SCHEMA = {
     "name": "search_files",
-    "description": "Search file contents or find files by name. Use this instead of grep/rg/find/ls in terminal. Ripgrep-backed, faster than shell equivalents. On macOS, broad searches above the user home automatically skip TCC-protected folders (Desktop, Documents, Downloads, Library, Movies, Music, Pictures); target one directly when access is intentional.\n\nContent search (target='content'): Regex search inside files. Output modes: full matches with line numbers, file paths only, or match counts.\n\nFile search (target='files'): Find files by glob pattern (e.g., '*.py', '*config*'). Also use this instead of ls. Discovery order is the fast bounded default; exact global newest-first order is an explicit opt-in and may scan the full tree.",
+    "description": "Search inside files (target='content', regex) or find files by name (target='files', glob such as '*.py'). Use instead of grep/rg/find/ls. Content results: matching lines, paths only, or counts (output_mode). File results come in fast discovery order; order='modified' gives exact newest-first but may scan the whole tree.",
     "parameters": {
         "type": "object",
         "properties": {
             "pattern": {"type": "string", "description": "Regex pattern for content search, or glob pattern (e.g., '*.py') for file search"},
-            "target": {"type": "string", "enum": ["content", "files"], "description": "'content' searches inside file contents, 'files' searches for files by name", "default": "content"},
-            "path": {"type": "string", "description": "Directory or file to search in (default: current working directory)", "default": "."},
-            "file_glob": {"type": "string", "description": "Filter files by pattern in grep mode (e.g., '*.py' to only search Python files)"},
-            "limit": {"type": "integer", "description": "Maximum number of results to return (default: 50)", "default": 50},
-            "offset": {"type": "integer", "description": "Skip first N results for pagination (default: 0)", "default": 0},
-            "order": {"type": "string", "enum": ["discovery", "modified"], "description": "File-search order: 'discovery' is fast bounded traversal order; 'modified' is exact global newest-first and may scan the full tree; ignored for content", "default": "discovery"},
-            "output_mode": {"type": "string", "enum": ["content", "files_only", "count"], "description": "Output format for grep mode: 'content' shows matching lines with line numbers, 'files_only' lists file paths, 'count' shows match counts per file", "default": "content"},
-            "context": {"type": "integer", "description": "Number of context lines before and after each match (grep mode only)", "default": 0}
+            "target": {"type": "string", "enum": ["content", "files"], "description": "'content' (default) or 'files'.", "default": "content"},
+            "path": {"type": "string", "description": "Directory or file to search (default: cwd).", "default": "."},
+            "file_glob": {"type": "string", "description": "Content search: only files matching this glob, e.g. '*.py'."},
+            "limit": {"type": "integer", "description": "Max results (default 50).", "default": 50},
+            "offset": {"type": "integer", "description": "Skip the first N results (default 0).", "default": 0},
+            "order": {"type": "string", "enum": ["discovery", "modified"], "description": "File search: 'discovery' (default, fast) or 'modified' (newest first, slower).", "default": "discovery"},
+            "output_mode": {"type": "string", "enum": ["content", "files_only", "count"], "description": "Content search: 'content' (lines with numbers, default), 'files_only', or 'count'.", "default": "content"},
+            "context": {"type": "integer", "description": "Content search: lines of context around each match (default 0).", "default": 0}
         },
         "required": ["pattern"]
     }

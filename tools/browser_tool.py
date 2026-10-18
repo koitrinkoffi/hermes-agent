@@ -3190,7 +3190,7 @@ atexit.register(_stop_browser_cleanup_thread)
 BROWSER_TOOL_SCHEMAS = [
     {
         "name": "browser_navigate",
-        "description": "Navigate to a URL in the browser. Initializes the session and loads the page. Must be called before other browser tools. For simple information retrieval, prefer web_search or web_extract (faster, cheaper). For plain-text endpoints — URLs ending in .md, .txt, .json, .yaml, .yml, .csv, .xml, raw.githubusercontent.com, or any documented API endpoint — prefer curl via the terminal tool or web_extract; the browser stack is overkill and much slower for these. Use browser tools when you need to interact with a page (click, fill forms, dynamic content). Returns a compact page snapshot with interactive elements and ref IDs — no need to call browser_snapshot separately after navigating.",
+        "description": "Open a URL in the browser; returns a compact snapshot with refs (no browser_snapshot needed after). read=true also returns the page text. Use the browser to interact (clicks, forms, logins, dynamic pages); to just read a URL use web_extract, and for raw files and APIs (.json, .md, .csv, raw.githubusercontent.com) use web_extract or curl.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -3204,22 +3204,22 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_snapshot",
-        "description": "Get the page's accessibility tree with ref IDs (like @e5) for browser_click / browser_type / browser_frame. Default: compact view of the whole page. To keep it short on big pages, scope it with `selector` (CSS or a ref, e.g. 'main', 'form', '@e12'), set interactive_only=true (only clickable/typable elements), or limit `depth`. full=true returns every node. Over 15000 chars the output is cut and the rest saved to a file you can page with read_file - to READ long content prefer browser_read. browser_navigate already returns a compact snapshot, and click/type/press/find return what changed, so call this only when you need a fresh complete view.",
+        "description": "Get the page's elements with refs (@e5) to click, type into or select as a frame. Not for reading text: use browser_read. Shrink it with selector (CSS or a ref), interactive_only=true or depth; full=true adds every node. Output over 15000 chars is cut, the rest saved to a file. navigate/click/type/press/find already return what changed: call this only for a fresh full view.",
         "parameters": {
             "type": "object",
             "properties": {
                 "full": {
                     "type": "boolean",
-                    "description": "If true, returns complete page content. If false (default), returns compact view with interactive elements.",
+                    "description": "Include non-interactive nodes too (default false: compact view).",
                     "default": False
                 },
                 "selector": {
                     "type": "string",
-                    "description": "Only snapshot this part of the page: a CSS selector or a ref (e.g. 'main', '#results', '@e12')"
+                    "description": "Only this part of the page: CSS selector or a ref (e.g. 'main', '@e12')."
                 },
                 "interactive_only": {
                     "type": "boolean",
-                    "description": "Only list interactive elements (buttons, links, inputs...)"
+                    "description": "Only clickable/typable elements."
                 },
                 "depth": {
                     "type": "integer",
@@ -3245,7 +3245,7 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_type",
-        "description": "Type text into an input identified by its ref from the snapshot; the field is cleared first. The result's `observation` shows what changed. To fill a field by its label or placeholder without a snapshot, use browser_find(action='fill').",
+        "description": "Type into ONE field by its ref (cleared first); returns what changed. Several fields: browser_fill_form. No ref: browser_find(action='fill').",
         "parameters": {
             "type": "object",
             "properties": {
