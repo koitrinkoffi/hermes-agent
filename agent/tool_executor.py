@@ -56,6 +56,29 @@ from tools.budget_config import BudgetConfig, DEFAULT_BUDGET, budget_for_context
 logger = logging.getLogger(__name__)
 
 
+# LOCAL MOD 2026-10-18: the tools executed here (clarify, memory, todo_list,
+# delegate_task) never reached model_tools.coerce_tool_args, so a structured
+# argument the model sent as a JSON string failed outright. 10 of 49 clarify
+# calls in 60 days had `questions` as a string ending in a stray "}".
+_AGENT_LEVEL_COERCED = frozenset({"clarify", "memory", "todo_list", "todo", "delegate_task"})
+
+
+def _coerce_agent_level_args(function_name: str, function_args: Any) -> Any:
+    if function_name not in _AGENT_LEVEL_COERCED or not isinstance(function_args, dict):
+        return function_args
+    try:
+        from model_tools import coerce_tool_args
+        out = coerce_tool_args(function_name, dict(function_args))
+    except Exception:  # never break dispatch
+        return function_args
+    # An unparsable JSON string must not be wrapped into [string]: clarify would
+    # show the raw JSON as a question. Keep it, so the tool returns its own error.
+    for key, value in function_args.items():
+        if isinstance(value, str) and value.lstrip().startswith(("[", "{")) and out.get(key) == [value]:
+            out[key] = value
+    return out
+
+
 def _pairing_tool_call_id(tool_call: Any) -> str:
     """Return the canonical id used by the persisted assistant message."""
     return coalesce_tool_call_id(tool_call)
@@ -1213,6 +1236,7 @@ def execute_tool_calls_concurrent(agent, assistant_message, messages: list, effe
                         )
         except Exception:
             pass
+        function_args = _coerce_agent_level_args(function_name, function_args)
 
         parsed_calls.append(
             (tool_call, function_name, function_args, [], None, _ts_scope_block)
@@ -2083,6 +2107,7 @@ def execute_tool_calls_sequential(agent, assistant_message, messages: list, effe
                         )
         except Exception:
             pass
+        function_args = _coerce_agent_level_args(function_name, function_args)
 
         middleware_trace: list[dict[str, Any]] = []
         _execution_blocked = False

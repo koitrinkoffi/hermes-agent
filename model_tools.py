@@ -1015,7 +1015,7 @@ def _normalize_json_strings_for_schema(value: Any, schema: Any) -> Any:
             expects_object and trimmed.startswith("{")
         ):
             try:
-                parsed = json.loads(trimmed)
+                parsed = _loads_tolerating_extra_closers(trimmed)
             except (ValueError, TypeError):
                 return value
             if isinstance(parsed, list) and expects_array:
@@ -1112,6 +1112,25 @@ def _schema_allows_null(schema: dict | None) -> bool:
     return False
 
 
+def _loads_tolerating_extra_closers(value: str) -> Any:
+    """json.loads, but accept a value followed only by stray closing brackets.
+
+    LOCAL MOD 2026-10-18: Qwen-family models emit a JSON-encoded array argument
+    with the outer object's closing brace inside the string (``'[{...}]}'``).
+    Only trailing ``}``/``]`` (and whitespace) are dropped; any other trailing
+    text still fails."""
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError as exc:
+        if not exc.msg.startswith("Extra data"):
+            raise
+        text = value.strip()
+        parsed, end = json.JSONDecoder().raw_decode(text)
+        if text[end:].strip(" \t\r\n}]"):
+            raise
+        return parsed
+
+
 def _coerce_json(value: str, expected_python_type: type):
     """Parse *value* as JSON when the schema expects an array or object.
 
@@ -1121,7 +1140,7 @@ def _coerce_json(value: str, expected_python_type: type):
     Python type.
     """
     try:
-        parsed = json.loads(value)
+        parsed = _loads_tolerating_extra_closers(value)
     except (ValueError, TypeError) as exc:
         logger.warning(
             "coerce_tool_args: failed to parse string as JSON for expected type %s: %s",
