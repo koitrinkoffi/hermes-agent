@@ -6060,6 +6060,11 @@ class TurnRunner:
                         initial_reply_to_id=ctx.event_message_id,
                         run_still_current=ctx._run_still_current,
                     )
+                    # LOCAL MOD 2026-10-18: record whether this consumer gets
+                    # token deltas or only interim commentary, so the final-send
+                    # diagnostic below does not cry "duplicate risk" on every
+                    # reply of a platform whose streaming is turned off.
+                    _stream_consumer.token_streaming = bool(_want_stream_deltas)
                     if _want_stream_deltas:
                         def _stream_delta_cb(text: str) -> None:
                             if ctx._run_still_current():
@@ -33116,6 +33121,20 @@ class GatewayRunner(GatewayAuthorizationMixin, GatewayKanbanWatchersMixin, Gatew
                             "Failed to edit streamed message for session %s: %s",
                             session_key or "?", _edit_err,
                         )
+            elif (
+                _sc is not None
+                and not _is_empty_sentinel
+                and not getattr(_sc, "token_streaming", True)
+            ):
+                # LOCAL MOD 2026-10-18: the consumer only carried interim
+                # commentary (token streaming off for this platform, e.g.
+                # display.platforms.<platform>.streaming: false overriding
+                # streaming.enabled), so a normal final send is expected.
+                logger.debug(
+                    "Final send for session %s: token streaming is off for this "
+                    "platform (stream consumer carries interim commentary only).",
+                    session_key or "?",
+                )
             elif _sc is not None and not _is_empty_sentinel:
                 # DUPLICATE-RISK DIAGNOSTIC: a stream consumer existed for this
                 # turn but suppression did NOT fire, so the gateway's normal

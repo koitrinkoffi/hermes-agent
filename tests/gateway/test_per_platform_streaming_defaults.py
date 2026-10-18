@@ -21,3 +21,21 @@ def test_default_per_platform_streaming_flags():
     assert plats["wecom"]["streaming"] is True
 
 
+
+
+def test_platform_override_false_beats_global_streaming_enabled():
+    """LOCAL MOD 2026-10-18: why Koitrin's Telegram never streamed. An explicit
+    display.platforms.telegram.streaming: false wins over streaming.enabled:
+    true; the turn then builds an interim-commentary-only stream consumer."""
+    from gateway.display_config import resolve_display_setting
+
+    cfg = {
+        "streaming": {"enabled": True},
+        "display": {"streaming": False, "platforms": {"telegram": {"streaming": False}}},
+    }
+    assert resolve_display_setting(cfg, "telegram", "streaming") is False
+    cfg["display"]["platforms"]["telegram"]["streaming"] = True
+    assert resolve_display_setting(cfg, "telegram", "streaming") is True
+    # display.streaming (CLI-only) never gates the gateway.
+    del cfg["display"]["platforms"]
+    assert resolve_display_setting(cfg, "telegram", "streaming") is None
