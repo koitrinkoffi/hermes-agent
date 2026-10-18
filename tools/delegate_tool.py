@@ -5637,7 +5637,7 @@ def _build_top_level_description() -> str:
     # recursion only where it's actually available.
     if orchestration_available:
         restrictions_rule = (
-            "- Children cannot call clarify, memory, or cronjob.\n"
+            "- Children cannot call clarify, memory, or cronjob_manage.\n"
             "- Children can themselves delegate while depth remains "
             f"(max_spawn_depth={_get_max_spawn_depth()}); the runtime "
             "derives this from depth automatically.\n"
@@ -5645,7 +5645,7 @@ def _build_top_level_description() -> str:
     else:
         restrictions_rule = (
             "- Children cannot call delegate_task, clarify, memory, or "
-            "cronjob.\n"
+            "cronjob_manage.\n"
         )
 
     return (
@@ -5654,8 +5654,9 @@ def _build_top_level_description() -> str:
         "you. Pass every task in `tasks` — one entry spawns one subagent, "
         "several run in parallel (limit in the tasks description).\n\n"
         "Runs in the background: dispatch returns immediately with live "
-        "transcript paths, and the completed result (one consolidated message, "
-        "results in task order) re-enters the conversation on its own. Do NOT "
+        "transcript paths, and the results (one message once ALL children "
+        "finish, one entry per task, in task order) re-enter the conversation "
+        "on their own. Do NOT "
         "wait or poll; continue other work. While children run, `action` "
         "(list/steer/stop) controls them live — steer when a transcript shows "
         "a child drifting.\n\n"
@@ -5665,7 +5666,7 @@ def _build_top_level_description() -> str:
         "- Mechanical multi-step work with no reasoning needed -> execute_code\n"
         "- A single tool call -> call the tool directly\n"
         "- Tasks needing user interaction -> subagents cannot ask questions\n"
-        "- Durable work that must survive this session -> cronjob or "
+        "- Durable work that must survive this session -> cronjob_manage or "
         "terminal(background=True, notify=True); /stop, /new, or "
         "process exit discards running subagents.\n\n"
         "RULES:\n"
@@ -5681,8 +5682,7 @@ def _build_top_level_description() -> str:
         + restrictions_rule +
         "- Child model IS selectable per call via 'model' (top-level, or per "
         "task inside 'tasks'). Omit it and children inherit delegation.model "
-        "from config.yaml, else the parent model and its fallback chain. "
-        "Results are returned as an array, one entry per task."
+        "from config.yaml, else the parent model and its fallback chain."
     )
 
 
@@ -5879,7 +5879,9 @@ DELEGATE_TASK_SCHEMA = {
                                 "bounded correction retry; result gains "
                                 "schema_valid, plus schema_errors on "
                                 "failure). Keep it forgiving — require only "
-                                "fields you will read."
+                                "fields you will read. Omit it for a "
+                                "plain-text answer; never pass {} (an empty "
+                                "schema still forces a JSON answer)."
                             ),
                         },
                         "model": {

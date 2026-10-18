@@ -2753,13 +2753,13 @@ READ_FILE_SCHEMA = {
     # route we trust (_read_file_schema_overrides). Scanned-page coverage
     # teaching lives in the response-time NEEDS-OCR warning
     # (read_extract.py); the schema doesn't pre-teach it.
-    "description": "Read a text file with line numbers and pagination. Use this instead of cat/head/tail in terminal. Output format: 'LINE_NUM|CONTENT'. Suggests similar filenames if not found. Use offset and limit for large files. Reads exceeding ~100K characters are truncated on a line boundary and return a next_offset; continue with offset to read the rest. Documents auto-extract to readable text: .ipynb, Office (.docx/.xlsx/.pptx and legacy .doc/.ppt/.xls), PDF (text layer), OpenDocument, RTF, EPUB. Cannot read images/binary — use vision_analyze for images.",
+    "description": "Read a text file with line numbers ('LINE_NUM|CONTENT'); use instead of cat/head/tail. Page with offset/limit; a read over ~100K chars stops at a line and returns next_offset. Also extracts text from .docx/.xlsx/.pptx/.doc/.ppt/.xls, PDF (text layer), OpenDocument, RTF, EPUB and .ipynb. Scans and images: document_to_markdown (OCR) or vision_analyze.",
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Path to the file to read (absolute, relative, or ~/path)"},
-            "offset": {"type": "integer", "description": "Line number to start reading from (1-indexed, default: 1)", "default": 1, "minimum": 1},
-            "limit": {"type": "integer", "description": "Maximum number of lines to read (default: 2000, max: 2000). Reads are additionally capped at a ~100K-character budget with a next_offset continuation.", "default": 2000, "maximum": 2000}
+            "path": {"type": "string", "description": "File path (absolute, relative or ~)."},
+            "offset": {"type": "integer", "description": "First line to read (1-indexed, default 1).", "default": 1, "minimum": 1},
+            "limit": {"type": "integer", "description": "Max lines (default and max 2000).", "default": 2000, "maximum": 2000}
         },
         "required": ["path"]
     }
@@ -2767,7 +2767,7 @@ READ_FILE_SCHEMA = {
 
 WRITE_FILE_SCHEMA = {
     "name": "write_file",
-    "description": "Write content to a file, completely replacing existing content. Use this instead of echo/cat heredoc in terminal. Creates parent directories automatically. OVERWRITES the entire file — use 'patch' for targeted edits. Auto-runs syntax checks on .py/.json/.yaml/.toml and other linted languages; only NEW errors introduced by this write are surfaced (pre-existing errors are filtered out). The result's verified:true means the on-disk content hash was confirmed — do NOT re-read the file to check the write landed.",
+    "description": "Create or overwrite a whole file (parent dirs created); use instead of echo/heredoc. For partial edits use patch. Syntax-checks code and config files and reports only errors this write introduced. verified:true means the write landed: do not re-read to check.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -2794,10 +2794,9 @@ PATCH_SCHEMA = {
     # from any model regardless (replay compat + strong models that know
     # V4A anyway): mode defaults to 'replace' when omitted.
     "description": (
-        "Targeted find-and-replace edits in files. Use this instead of sed/awk in terminal. "
-        "Uses fuzzy matching (9 strategies) so minor whitespace/indentation differences won't break it. "
-        "Returns a unified diff. Auto-runs syntax checks after editing. "
-        "Finds a unique string and replaces it."
+        "Replace one unique string in a file (every occurrence with replace_all); "
+        "use instead of sed/awk. Tolerates whitespace/indent differences, returns "
+        "a diff, runs a syntax check."
     ),
     "parameters": {
         "type": "object",
@@ -2832,9 +2831,8 @@ PATCH_SCHEMA = {
 # V4A layer, rendered only for OpenAI-family main models (see PATCH_SCHEMA
 # comment). Kept as data so the override composes it deterministically.
 _PATCH_V4A_DESCRIPTION = (
-    "Targeted find-and-replace edits in files. Use this instead of sed/awk in terminal. "
-    "Uses fuzzy matching (9 strategies) so minor whitespace/indentation differences won't break it. "
-    "Returns a unified diff. Auto-runs syntax checks after editing.\n\n"
+    "Edit files; use instead of sed/awk. Tolerates whitespace/indent differences, "
+    "returns a diff, runs a syntax check.\n\n"
     "REPLACE MODE (mode='replace', default): find a unique string and replace it. "
     "REQUIRED PARAMETERS: mode, path, old_string, new_string.\n"
     "PATCH MODE (mode='patch'): apply V4A multi-file patches for bulk changes. "

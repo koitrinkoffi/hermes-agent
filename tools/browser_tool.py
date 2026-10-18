@@ -3329,7 +3329,7 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_console",
-        "description": "Get the page's console messages (log/warn/error) and uncaught JavaScript exceptions - use it to diagnose a page that silently fails. To run JavaScript use browser_eval.",
+        "description": "Read the page's console (log/warn/error) and uncaught JS exceptions, to diagnose a page that fails silently. To run JavaScript use browser_eval.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -3344,12 +3344,12 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_start",
-        "description": "Open the browser window without navigating anywhere. You almost never need this: every browser tool starts the browser automatically when it is not already running. Use it only to deliberately put a window on screen for the user.",
+        "description": "Rarely needed (every browser tool opens the window itself): put an empty browser window on screen for the user.",
         "parameters": {"type": "object", "properties": {}, "required": []}
     },
     {
         "name": "browser_close",
-        "description": "Close the browser window. Call this once you are done with the browser: the window stays open across tasks and even across Hermes restarts, so nothing else closes it for you. Do NOT call it while you still have pages to read, and do NOT call it right after an unresolved error \u2014 leaving the window open is what lets you or the user inspect what went wrong.",
+        "description": "Close the browser window once you are done with it: nothing else ever closes it. Do not close it while pages remain to read, or right after an unresolved error (the open window lets you or the user inspect it).",
         "parameters": {"type": "object", "properties": {}, "required": []}
     },
 ]

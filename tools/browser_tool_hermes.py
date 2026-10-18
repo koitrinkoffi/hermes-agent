@@ -893,7 +893,7 @@ registry.register(
 SCHEMAS.update({
     "browser_tab": {
         "name": "browser_tab",
-        "description": "Manage browser tabs: 'list' shows every open tab (index, id, title, url, active); 'switch' makes a tab the active one (all other browser tools act on the active tab); 'new' opens a tab (optionally at a URL) and makes it active; 'close' closes a tab (the active one when no index/tab_id is given). Links that open a new tab switch to it automatically - call 'list' if you are unsure which tab is active.",
+        "description": "Tabs: 'list' (index, id, title, url, active), 'switch' (every other browser tool acts on the active tab), 'new' (optionally at a URL; becomes active), 'close' (the active one by default). Links that open a tab switch to it automatically; 'list' if unsure which is active.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -921,7 +921,7 @@ SCHEMAS.update({
     },
     "browser_upload": {
         "name": "browser_upload",
-        "description": "Upload one or more local files through a file input element identified by its ref ID. Accepts either a single path or multiple paths. Requires browser_navigate and browser_snapshot to be called first.",
+        "description": "Attach local file(s) to a file input by its ref. Hidden or JS-managed input: browser_dropzone_upload.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -944,7 +944,7 @@ SCHEMAS.update({
     },
     "browser_dropzone_upload": {
         "name": "browser_dropzone_upload",
-        "description": "Attach one or more local files to a drag-and-drop uploader (Dropzone.js and similar 'drop files here' zones) where browser_upload fails because the file input is hidden/JS-managed. Provide the dropzone element's CSS selector. Requires browser_navigate first.",
+        "description": "Attach local file(s) to a drag-and-drop zone (Dropzone.js, 'drop files here') by CSS selector, when browser_upload finds no usable file input.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -967,7 +967,7 @@ SCHEMAS.update({
     },
     "browser_download": {
         "name": "browser_download",
-        "description": "Download a file by clicking its link or button (ref from the snapshot) and save it locally. Also works when the click opens a PDF in the browser viewer instead of downloading it. Returns the saved path and size. If `path` is omitted, Hermes picks a persistent default location.",
+        "description": "Click a link or button (ref) that downloads a file, or opens a PDF in the viewer, and save it locally. Returns path and size; default location is persistent.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -1007,7 +1007,7 @@ SCHEMAS.update({
     },
     "browser_pdf": {
         "name": "browser_pdf",
-        "description": "Save the current page as a PDF file (useful for archiving listings, receipts, articles). If no path is provided, Hermes saves it to the persistent default downloads directory and returns the absolute path. Requires browser_navigate first.",
+        "description": "Save the current page as a PDF (listings, receipts, articles); returns the path (default: the persistent downloads folder).",
         "parameters": {
             "type": "object",
             "properties": {
@@ -1021,7 +1021,7 @@ SCHEMAS.update({
     },
     "browser_mouse": {
         "name": "browser_mouse",
-        "description": "Low-level mouse: move / down / up / hover, by ref, CSS selector or viewport x/y. Only for gestures the other tools cannot do (sliders, drag handles, canvas, hover menus). For ordinary clicks use browser_click or browser_find - clicking by computed coordinates is fragile.",
+        "description": "Low-level mouse (move/down/up/hover by ref, selector or x/y) for hover menus and canvas; drags: browser_drag. Only for gestures the other tools cannot do; for ordinary clicks use browser_click or browser_find - clicking by computed coordinates is fragile.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -1058,10 +1058,10 @@ SCHEMAS.update({
     "browser_mouse_wheel": {
         "name": "browser_mouse_wheel",
         "description": (
-            "Mouse-wheel scroll a nested scrollable container (virtualised feed, "
-            "chat list, dropdown, map) that browser_scroll doesn't move. Target an "
-            "element ref, x/y, or the viewport centre; positive delta_y scrolls down. "
-            "Requires browser_navigate first."
+            "Wheel-scroll a nested container (feed, chat list, dropdown, map) "
+            "that browser_scroll does not move. Target an element ref, x/y, or the "
+            "viewport centre; positive delta_y scrolls down. Requires "
+            "browser_navigate first."
         ),
         "parameters": {
             "type": "object",

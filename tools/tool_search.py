@@ -871,14 +871,12 @@ def bridge_tool_schemas(
             )
         desc_search += "\n\n" + listing
     desc_describe = (
-        f"Load the full JSON schemas for tools returned by `{TOOL_SEARCH_NAME}`. "
-        f"Required before `{TOOL_CALL_NAME}` if a tool's parameters are unknown. "
-        "Batch every schema you need into one call."
+        "Load the full parameter schemas of deferred tools before "
+        f"`{TOOL_CALL_NAME}`. Put every name you need in one call."
     )
     desc_call = (
-        "Invoke a deferred tool by name with the given arguments. Argument shape "
-        f"matches the tool's schema (see `{TOOL_DESCRIBE_NAME}`). Policy, hooks, "
-        "and approvals run exactly as for any directly-listed tool."
+        "Invoke a deferred tool: `name` plus `arguments` matching its schema "
+        f"from `{TOOL_DESCRIBE_NAME}`. Approvals apply as for any tool."
     )
 
     return [

@@ -1148,9 +1148,9 @@ Do NOT use cat/head/tail (use read_file), grep/rg/find/ls (use search_files), se
 Environment state persists: activate a virtualenv or export variables once per session, not before every command.
 
 Foreground (default): returns INSTANTLY when the command finishes, even with a high timeout — set timeout generously for long builds.
-Background: set background=true (returns a session_id); add notify=true for bounded tasks, leave silent only for servers/daemons that never exit. After starting a server, verify readiness with a health check in a separate call (no blind sleep loops); manage with process(action="poll"/"wait").
+Background: set background=true (returns a session_id); add notify=true for bounded tasks, leave silent only for servers/daemons that never exit. After starting a server, verify readiness with a health check in a separate call (no blind sleep loops); manage with process_manage(action="poll"/"wait").
 Working directory: use 'workdir' for per-command cwd; when a command changes the session cwd (cd, pushd), trust the result's "cwd" field instead of prefixing every command with 'cd'.
-PTY: pty=true + background=true for interactive CLIs (they hang without a terminal); drive them with process(action="write"/"submit"). Local backend only.
+PTY: pty=true + background=true for interactive CLIs (they hang without a terminal); drive them with process_manage(action="write"/"submit"). Local backend only.
 """
 
 # Global state for environment lifecycle management
@@ -3351,7 +3351,7 @@ def terminal_tool(
             pty_disabled_reason = (
                 "PTY disabled for this command because it expects piped stdin/EOF "
                 "(for example gh auth login --with-token). For local background "
-                "processes, call process(action='close') after writing so it receives "
+                "processes, call process_manage(action='close') after writing so it receives "
                 "EOF."
             )
 
@@ -3424,8 +3424,8 @@ def terminal_tool(
                         "CI poller, deploy, anything with a defined end), you "
                         "almost certainly wanted notify_on_complete=true so the "
                         "system pings you on exit. Re-launch with "
-                        "notify_on_complete=true, or call process(action='poll') "
-                        "/ process(action='wait') yourself to learn the outcome. "
+                        "notify_on_complete=true, or call process_manage(action='poll') "
+                        "/ process_manage(action='wait') yourself to learn the outcome. "
                         "Only ignore this hint for genuine long-lived processes "
                         "that never exit (servers, watchers, daemons)."
                     )
@@ -3500,7 +3500,7 @@ def terminal_tool(
                             "the verbatim snippets. If you must roll a custom "
                             "loop with rich structured output, write each tick "
                             "to a known file (`tee -a /tmp/ci.log`) and rely "
-                            "on `process(action='log')` to read THAT file — "
+                            "on `process_manage(action='log')` to read THAT file — "
                             "do not rely on background-process stdout capture "
                             "for line-buffered shell loops."
                         )
@@ -3533,7 +3533,7 @@ def terminal_tool(
                             "cron job, a Kanban worker, or a stateless HTTP endpoint). "
                             "The process is "
                             "running in the background; retrieve its result with "
-                            "process(action='poll') or process(action='wait')."
+                            "process_manage(action='poll') or process_manage(action='wait')."
                         )
                         logger.info(
                             "background proc %s: async delivery unsupported on this "
@@ -4247,7 +4247,7 @@ def _handle_terminal(args, **kw):
         if args.get("pty", False):
             return tool_error(
                 "pty requires background=true (a PTY session is interacted "
-                "with via process(action='write'/'submit'), which needs a "
+                "with via process_manage(action='write'/'submit'), which needs a "
                 "tracked background process). Retry as terminal(command=..., "
                 "background=true, pty=true)."
             )

@@ -605,8 +605,8 @@ def _compute_tool_definitions(
             t for t in ("clarify", "memory", "cronjob_manage") if t in available_tool_names
         ]
         if len(blocked_present) < 3:
-            full_offvariant = "delegate_task, clarify, memory, or cronjob"
-            full_onvariant = "clarify, memory, or cronjob"
+            full_offvariant = "delegate_task, clarify, memory, or cronjob_manage"
+            full_onvariant = "clarify, memory, or cronjob_manage"
             for i, td in enumerate(filtered_tools):
                 fn = td.get("function", {})
                 desc = fn.get("description", "")

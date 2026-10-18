@@ -120,7 +120,7 @@ class TestReadFileSchemaStatic(unittest.TestCase):
         from tools.file_tools import READ_FILE_SCHEMA
 
         desc = READ_FILE_SCHEMA["description"]
-        self.assertLess(desc.find("EPUB"), desc.find("Cannot read images/binary"))
+        self.assertLess(desc.find("EPUB"), desc.find("Scans and images"))
 
     def test_missing_anydoc_error_teaches_install(self):
         from tools.read_extract import _anydoc_missing_error
