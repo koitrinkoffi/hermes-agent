@@ -252,6 +252,17 @@ def _clean_batch_answer(entry: dict, raw) -> object:
     return strip_recommended(raw)
 
 
+# LOCAL MOD 2026-10-18 (Koitrin): the design-tree walk of Matt Pocock's grill-me
+# skill (github.com/mattpocock/skills, MIT), delivered with each answer: that is
+# when the model picks its next question, and where a small model reads it.
+DESIGN_TREE_NEXT = (
+    "Design tree: if this answer opens a branch, ask the next decision it unlocks "
+    "the same way (one question, your recommended answer first, facts looked up "
+    "yourself). When no decision is left open, restate the shared understanding "
+    "and wait for the user's confirmation before acting."
+)
+
+
 def _batch_result(normalized: List[dict], answers: dict, timed_out: bool) -> str:
     """Assemble the batch result JSON from per-qid answers.
 
@@ -273,6 +284,8 @@ def _batch_result(normalized: List[dict], answers: dict, timed_out: bool) -> str
     result: Dict[str, object] = {"responses": responses}
     if timed_out:
         result["timed_out"] = True
+    elif any(r["user_response"] for r in responses):
+        result["next"] = DESIGN_TREE_NEXT
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -422,11 +435,14 @@ def clarify_tool(
     else:
         user_response = strip_recommended(raw_response)
 
-    return json.dumps({
+    result = {
         "question": question,
         "choices_offered": offered,
         "user_response": user_response,
-    }, ensure_ascii=False)
+    }
+    if user_response:
+        result["next"] = DESIGN_TREE_NEXT
+    return json.dumps(result, ensure_ascii=False)
 
 
 def check_clarify_requirements() -> bool:
@@ -442,9 +458,15 @@ CLARIFY_SCHEMA = {
     "name": "clarify",
     "description": (
         "Ask the user when you need a decision or missing information; "
-        f"decide low-stakes points yourself. Put up to {MAX_QUESTIONS} "
-        "INDEPENDENT questions in one call (ask a question separately if "
-        "another answer would change it). Each is single-choice (up to "
+        "decide low-stakes points yourself. For a plan, design or choice with "
+        "open decisions, interview the user until you reach a shared "
+        "understanding: walk down each branch of the design tree, resolving "
+        "dependencies between decisions one-by-one, one question per call, "
+        "each with your recommended answer. Facts are yours to look up before "
+        "asking; the decisions are the user's. Do not act on the plan until "
+        "the user confirms that shared understanding. Only questions no other "
+        f"answer could change go in one call (`questions`, up to {MAX_QUESTIONS}, "
+        "e.g. a date and a time). Each is single-choice (up to "
         f"{MAX_CHOICES} `choices`, your recommendation FIRST: it is marked "
         "Recommended and an 'Other' free-text row is added), multi-select "
         "(multi_select=true) or free text (no choices). Options go only in "

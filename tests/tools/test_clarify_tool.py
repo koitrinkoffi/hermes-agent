@@ -655,7 +655,9 @@ class TestClarifyBatchDispatch:
         result = json.loads(clarify_tool(
             "Color?", choices=["red", "blue"], callback=cb,
         ))
-        assert set(result.keys()) == {"question", "choices_offered", "user_response"}
+        # LOCAL MOD 2026-10-18: an answered question also carries the design-tree
+        # "next" note; the historic keys are unchanged.
+        assert set(result.keys()) == {"question", "choices_offered", "user_response", "next"}
 
 
 class TestRegistryBatchPassThrough:
