@@ -1112,23 +1112,52 @@ def _schema_allows_null(schema: dict | None) -> bool:
     return False
 
 
-def _loads_tolerating_extra_closers(value: str) -> Any:
-    """json.loads, but accept a value followed only by stray closing brackets.
+def _open_brackets(text: str) -> Optional[str]:
+    """The closers that would balance ``text`` (JSON strings respected), or None
+    when the text closes a bracket it never opened or ends inside a string."""
+    stack, in_str, esc = [], False, False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "[{":
+            stack.append("]" if ch == "[" else "}")
+        elif ch in "]}":
+            if not stack or stack.pop() != ch:
+                return None
+    return None if in_str else "".join(reversed(stack))
 
-    LOCAL MOD 2026-10-18: Qwen-family models emit a JSON-encoded array argument
-    with the outer object's closing brace inside the string (``'[{...}]}'``).
-    Only trailing ``}``/``]`` (and whitespace) are dropped; any other trailing
-    text still fails."""
+
+def _loads_tolerating_extra_closers(value: str) -> Any:
+    """json.loads, repairing the two bracket slips Qwen-family models make when they
+    emit an array argument as a JSON string (LOCAL MOD 2026-10-18):
+
+    * a stray closer after the value (``'[{...}]}'``): trailing ``}``/``]`` only;
+    * the last closer(s) missing (``'[{...}'``): appended only when the text ends
+      exactly where the parser ran out, outside a string.
+
+    Any other malformation still fails."""
     try:
         return json.loads(value)
     except json.JSONDecodeError as exc:
-        if not exc.msg.startswith("Extra data"):
-            raise
         text = value.strip()
-        parsed, end = json.JSONDecoder().raw_decode(text)
-        if text[end:].strip(" \t\r\n}]"):
+        if exc.msg.startswith("Extra data"):
+            parsed, end = json.JSONDecoder().raw_decode(text)
+            if text[end:].strip(" \t\r\n}]"):
+                raise
+            return parsed
+        if exc.pos < len(text):
             raise
-        return parsed
+        closers = _open_brackets(text)
+        if not closers:
+            raise
+        return json.loads(text + closers)
 
 
 def _coerce_json(value: str, expected_python_type: type):
