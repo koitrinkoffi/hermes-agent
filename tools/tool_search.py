@@ -1276,6 +1276,24 @@ def scoped_deferrable_names(tool_defs: List[Dict[str, Any]]) -> frozenset[str]:
     return frozenset(names)
 
 
+def scoped_callable_names(tool_defs: List[Dict[str, Any]]) -> frozenset[str]:
+    """Return every non-bridge tool name present in ``tool_defs`` (LOCAL MOD
+    2026-10-18).
+
+    The universe ``tool_call`` may dispatch to: the session's whole toolset
+    scope, eager and deferred alike. :func:`scoped_deferrable_names` stays for
+    catalog purposes; the bridge gate uses this one so a visible tool sent
+    through ``tool_call`` runs instead of being refused, while a tool outside
+    the session's scope is still rejected.
+    """
+    names: set[str] = set()
+    for td in tool_defs:
+        name = (td.get("function") or {}).get("name", "")
+        if name and name not in BRIDGE_TOOL_NAMES:
+            names.add(name)
+    return frozenset(names)
+
+
 def _schema_for_local_validation(node: Any) -> Any:
     """Return a JSON-Schema-compatible copy that honors ``nullable: true``.
 
@@ -1484,10 +1502,20 @@ def resolve_underlying_call(args: Dict[str, Any]) -> Tuple[Optional[str], Dict[s
             return None, {}, f"tool_call 'arguments' is not valid JSON: {e}"
     if not isinstance(raw_args, dict):
         return None, {}, "tool_call 'arguments' must be an object"
-    if not is_deferrable_tool_name(name, load_config_readonly().effective_defer_tools):
+    # LOCAL MOD 2026-10-18: an eager (visible) tool reached through the bridge
+    # is dispatched instead of refused. Refusing it only cost the model a
+    # retry (27 wasted calls in 30 days: browser_tab, web_search, himalaya_*),
+    # since it then made the very same call directly. Session scope is still
+    # enforced by the callers (scoped_callable_names); only unknown names are
+    # refused here.
+    try:
+        from tools.registry import registry as _registry
+        known = _registry.get_entry(name) is not None
+    except Exception:
+        known = True
+    if not known:
         return None, {}, (
-            f"'{name}' is not a deferrable tool. If it appears in the model-facing tools "
-            "list already, call it directly instead of via tool_call."
+            f"'{name}' is not a known tool. Use tool_search to find tools you can call."
         )
     return name, raw_args, None
 
@@ -1517,5 +1545,6 @@ __all__ = [
     "dispatch_tool_describe",
     "resolve_underlying_call",
     "scoped_deferrable_names",
+    "scoped_callable_names",
     "validate_deferred_call_args",
 ]

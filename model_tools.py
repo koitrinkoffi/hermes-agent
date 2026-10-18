@@ -1476,13 +1476,14 @@ def handle_function_call(
                     tool_error(err or "tool_call could not be resolved")
                 )
             # Defense in depth: the underlying tool MUST be in the session's
-            # scoped deferrable catalog. resolve_underlying_call() only checks
-            # that the name is deferrable in the global registry; this gate
-            # additionally rejects any tool the session was not granted, so a
-            # restricted session can never invoke an out-of-scope tool through
-            # the bridge even if the catalog scoping above regressed.
-            _scoped_deferrable = _ts_mod.scoped_deferrable_names(current_defs)
-            if underlying_name not in _scoped_deferrable:
+            # scoped tool set. resolve_underlying_call() only checks that the
+            # name is registered; this gate additionally rejects any tool the
+            # session was not granted, so a restricted session can never
+            # invoke an out-of-scope tool through the bridge even if the
+            # catalog scoping above regressed.
+            # LOCAL MOD 2026-10-18: eager tools of the session pass too.
+            _scoped_callable = _ts_mod.scoped_callable_names(current_defs)
+            if underlying_name not in _scoped_callable:
                 return _return_bridge_result(
                     tool_error(
                         f"'{underlying_name}' is not available in this session. "
