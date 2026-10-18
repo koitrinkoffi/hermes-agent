@@ -106,14 +106,14 @@ _HERMES_CORE_TOOLS = [
     "execute_code", "delegate_task",
     # Cronjob management
     "cronjob_manage",
-    # Credential vault (localpass plugin) — pinned core so the vault tools stay
-    # visible in the model schema instead of being deferred behind tool_search.
-    # The agent must consult the vault before asking Koitrin for any login, and
-    # a deferred toolset it can't see by name defeats that (observed: repeated
-    # CLI / skill_view / tool_describe fumbles reaching for localpass). Delete
-    # stays deferred (destructive; still reachable via tool_search when needed).
-    "localpass_get", "localpass_search", "localpass_store",
-    "localpass_update", "localpass_status",
+    # Credential vault (bitwarden plugin, renamed from localpass 2026-10-18) —
+    # pinned core so the vault tools stay visible in the model schema instead of
+    # being deferred behind tool_search. The agent must consult the vault before
+    # asking Koitrin for any login, and a deferred toolset it can't see by name
+    # defeats that (observed: repeated CLI / skill_view / tool_describe fumbles).
+    # Delete stays deferred (destructive; still reachable via tool_search).
+    "bitwarden_search", "bitwarden_fill", "bitwarden_new_password",
+    "bitwarden_edit",
     # Email (himalaya plugin) — the four entry points, pinned for the same
     # reason as localpass, and more sharply: the himalaya SKILL was deleted
     # when the plugin replaced it, so nothing in the base prompt hints that
@@ -121,11 +121,15 @@ _HERMES_CORE_TOOLS = [
     # is silent — "I don't have email access", or improvised himalaya CLI
     # flags through the terminal. These four cover both intents a user
     # expresses ("check my mail" / "send X an email"); once any of them is
-    # visible the `himalaya_*` namespace is discoverable, so the other eight
-    # (reply, forward, move, flag, mailbox_list, attachment_*, account_check)
+    # visible the `himalaya_*` namespace is discoverable, so the other six
+    # (reply, forward, flag, mailbox_list, attachment_*, account_check)
     # stay deferred and reachable via tool_search.
     "himalaya_envelope_list", "himalaya_envelope_search",
     "himalaya_message_read", "himalaya_message_compose",
+    # 2026-10-18: copy/move pinned too — mailflow-process labels every mail with
+    # them, and with only compose visible it sent copy arguments to compose
+    # (7 times 10-14..10-18), the one tool that can send mail.
+    "himalaya_message_copy", "himalaya_message_move",
     # Local image/music generation (comfyui plugin) — pinned for the same
     # reason: the built-in image_gen/video_gen toolsets are disabled and the
     # old creative/comfyui SKILL was retired when this plugin replaced it, so
