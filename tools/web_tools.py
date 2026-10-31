@@ -389,12 +389,18 @@ def _memoized_search(provider, query: str, limit: int) -> dict:
     return slice_search_response(response_data, limit)
 
 
-async def web_extract_tool(urls: list[Any], format: str | None = None, char_limit: Optional[int] = None) -> str:
+async def web_extract_tool(urls: list[Any], format: str | None = None, char_limit: Optional[int] = None,
+                          summarize: bool = False) -> str:
     """Extract clean page content (no LLM) from URLs via the configured backend.
 
     Pages over ``char_limit`` (default web.extract_char_limit or 15000) are head+tail truncated with a footer
     pointing at the stored full text; inline base64 images become ``[IMAGE: alt]``. URLs carrying secrets are
     refused before any fetch; private-network URLs are blocked per entry. Returns JSON ``{"results": [...]}``.
+
+    hermes-mods: with ``summarize=True`` (the registry handler sets it for the top-level agent when
+    web.extract_summarize is on), pages over 5000 chars are replaced by an auxiliary-model summary, one page
+    at a time; on any summarizer failure the page takes the raw path with a one-line notice
+    (tools/web_extract_summary.py).
     """
     normalized_urls, normalized_indices, invalid_urls, blocked = _validate_extract_urls(urls)
     if blocked is not None:
@@ -435,6 +441,9 @@ async def web_extract_tool(urls: list[Any], format: str | None = None, char_limi
         logger.info("Extracted content from %d pages", len(results))
         debug_call_data["pages_extracted"] = len(results)
         debug_call_data["original_response_size"] = len(json.dumps({"results": results}))
+        if summarize:
+            from tools.web_extract_summary import summarize_results
+            await summarize_results(results, debug_call_data)
         debug_call_data["processing_applied"].append("truncate_and_store")
         _truncate_results(results, _effective_char_limit(char_limit), debug_call_data)
         trimmed = _trim_results(results)
@@ -536,7 +545,7 @@ WEB_SEARCH_SCHEMA = {
 
 WEB_EXTRACT_SCHEMA = {
     "name": "web_extract",
-    "description": "Extract content from web page URLs. Returns clean page content in markdown/text (no LLM summarization — fast). Also works with PDF URLs (arxiv papers, documents) — pass the PDF link directly. Pages within the char budget (default 15000) return whole; larger pages return a head+tail window with a footer telling you the full text's saved file path and the read_file call to page through the omitted middle. Inline images appear as [IMAGE: alt] placeholders; real image URLs are kept as links. If a URL fails or times out, use the browser tool instead.",
+    "description": "Extract content from web page URLs. Returns clean page content in markdown/text. In some sessions, pages over 5000 chars come back as a summary with a [SUMMARIZED] footer giving the full text's saved path; pass char_limit to get the raw page instead. Also works with PDF URLs (arxiv papers, documents) — pass the PDF link directly. Pages within the char budget (default 15000) return whole; larger pages return a head+tail window with a footer telling you the full text's saved file path and the read_file call to page through the omitted middle. Inline images appear as [IMAGE: alt] placeholders; real image URLs are kept as links. If a URL fails or times out, use the browser tool instead.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -556,6 +565,12 @@ WEB_EXTRACT_SCHEMA = {
     }
 }
 
+def _extract_summarize_for(args: dict, task_id: Optional[str]) -> bool:
+    """hermes-mods: summarize long pages for the top-level agent (web.extract_summarize)."""
+    from tools.web_extract_summary import is_subagent_task, summarize_enabled
+    return args.get("char_limit") is None and summarize_enabled() and not is_subagent_task(task_id)
+
+
 registry.register(
     name="web_search", toolset="web", schema=WEB_SEARCH_SCHEMA,
     handler=lambda args, **kw: web_search_tool(args.get("query", ""), limit=args.get("limit", 5)),
@@ -567,6 +582,9 @@ registry.register(
     handler=lambda args, **kw: web_extract_tool(
         args.get("urls", [])[:5] if isinstance(args.get("urls"), list) else [], "markdown",
         char_limit=args.get("char_limit"),
+        # hermes-mods: summarize for the top-level agent only, and never when the model
+        # explicitly asked for a raw char budget.
+        summarize=_extract_summarize_for(args, kw.get("task_id")),
     ),
     check_fn=check_web_api_key, requires_env=_web_requires_env(), is_async=True, emoji="📄",
     max_result_size_chars=100_000,

@@ -156,8 +156,8 @@ def _truncate_results(results: list[dict], char_limit: int, debug_call_data: dic
     for result in results:
         url = result.get("url", "")
         raw_content = result.get("raw_content", "") or result.get("content", "")
-        if result.get("error") or not raw_content:
-            continue
+        if result.get("error") or not raw_content or result.get("_summarized"):
+            continue  # hermes-mods: _summarized = already replaced by tools.web_extract_summary
         binary_kind = _binary_payload_kind(raw_content)
         if binary_kind:
             # A backend that fetched a raw file (SQLite, archive, executable) hands back its bytes as
@@ -170,6 +170,8 @@ def _truncate_results(results: list[dict], char_limit: int, debug_call_data: dic
             continue
         clean = convert_base64_images_to_links(raw_content)
         model_text, truncated = _truncate_with_footer(clean, url, char_limit)
+        if result.get("_summary_failure"):
+            model_text += f"\n[summary unavailable ({result['_summary_failure']}); raw page returned]"
         result["content"] = model_text
         if truncated:
             debug_call_data["pages_truncated"] += 1

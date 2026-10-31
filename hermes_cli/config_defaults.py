@@ -395,6 +395,9 @@ DEFAULT_CONFIG = {
         "extract_backend": "",   # per-capability override for web_extract (e.g. "native")
         # per-page char budget for web_extract; larger pages truncate, full text kept in cache/web
         "extract_char_limit": 15000,
+        # hermes-mods: top-level agent's web_extract pages over 5000 chars are summarized by the
+        # auxiliary.web_extract model, full text kept in cache/web (tools/web_extract_summary.py)
+        "extract_summarize": False,
         # Keyless free-tier ring: with NO web backend configured or keyed, web_search/web_extract
         # rotate round-robin across exa, parallel, firecrawl, keenable public free tiers, failing
         # over on rate limits. Never pre-empts a configured/keyed backend. false = disable.
@@ -771,10 +774,11 @@ DEFAULT_CONFIG = {
         # none|minimal|low|medium|high|xhigh|max|ultra ("" = provider default); extra_body =
         # OpenAI-compatible request fields. Vision: download_timeout = image HTTP download (s).
         "vision": _aux(120, download_timeout=30),
-        # web_extract and session_search no longer use an aux LLM; leftover blocks in user config
-        # are ignored. Compression: raise timeout for local models. no_progress_timeout:
-        # seconds a streamed call goes without a substantive chunk before it fails fast into
-        # retry/fallback; None = built-in 60s default. Independent of "timeout" (the overall request
+        # session_search no longer uses an aux LLM; leftover blocks in user config are ignored.
+        # web_extract does only with the hermes-mods web.extract_summarize switch on (its
+        # auxiliary.web_extract block is read then, no default block here).
+        # Compression: raise timeout for local models. no_progress_timeout: seconds a streamed
+        # call goes without a substantive chunk before it fails fast into retry/fallback; None = built-in 60s default. Independent of "timeout" (the overall request
         # budget) — raising "timeout" alone does not widen this window. See #108104.
         "compression": _aux(120, no_progress_timeout=None),
         "skills_hub": _aux(30),
