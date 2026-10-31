@@ -323,6 +323,14 @@ def _skills_prompt(agent: Any) -> str:
     categories to names-only — never hidden, every name stays visible."""
     if not any(name in agent.valid_tool_names for name in ['skills_list', 'skill_view', 'skill_manage']):
         return ""
+    # Local mod: delegated children get a lean POINTER instead of the full index (~9.5 kB per child in 0.21);
+    # skills_list / skill_view stay reachable on demand (neither is blocked for children).
+    if getattr(agent, "platform", None) == "subagent":
+        return (
+            "## Skills (available on demand)\n"
+            "Reusable skills exist for common tasks. If your assigned task might match one, call `skills_list` to "
+            "see the index, then `skill_view(name)` to load it before acting. Don't guess a skill's contents — load it."
+        )
     # Local mod: <home>/prompts/skills_index.md replaces the whole generated index (a curated core
     # list + a search reflex); the full index stays reachable on demand through skills_list.
     _override = _prompt_override(agent, "skills_index", None)

@@ -273,3 +273,11 @@ def test_schema_lists_the_defined_types(home):
     _write_type(home, "writer", "---\n---\nW")
     props = dt._build_dynamic_schema_overrides()["parameters"]["properties"]["tasks"]["items"]["properties"]
     assert props["agent_type"]["enum"] == ["writer"]
+
+
+def test_subagent_gets_the_lean_skills_pointer(sp, tmp_path):
+    (tmp_path / "prompts/skills_index.md").write_text("# Skills\ncurated", encoding="utf-8")
+    child = types.SimpleNamespace(valid_tool_names={"skills_list"}, platform="subagent")
+    out = sp._skills_prompt(child)
+    assert out.startswith("## Skills (available on demand)") and "skill_view" in out
+    assert sp._skills_prompt(types.SimpleNamespace(valid_tool_names={"skills_list"}, platform="telegram")) == "# Skills\ncurated"
