@@ -600,3 +600,86 @@ def camofox_console(clear: bool = False, task_id: Optional[str] = None) -> str:
         "success": True, "console_messages": [], "js_errors": [], "total_messages": 0, "total_errors": 0,
         "note": "Console log capture is not available with the Camofox backend. "
                 "Use browser_snapshot or browser_vision to inspect page state."})
+
+
+# ---- hermes-mods tools on the Camofox backend (browser_tool_hermes dispatches here) ----
+def camofox_upload(target: str, paths: list, task_id: Optional[str] = None) -> str:
+    """Attach local files to a file input. ``target`` is an ``@eN`` ref or a CSS selector; the
+    server reads the paths off the shared local filesystem."""
+    def run(session: dict[str, Any]) -> str:
+        body: dict[str, Any] = {"userId": session["user_id"], "paths": list(paths)}
+        clean = (target or "").strip()
+        if clean.startswith("@"):
+            body["ref"] = clean.lstrip("@")
+        else:
+            body["selector"] = clean
+        _post(_tab_path(session, "upload"), body, timeout=max(_DEFAULT_TIMEOUT, 60))
+        return json.dumps({"success": True, "element": target, "uploaded_paths": list(paths)}, ensure_ascii=False)
+    return _with_tab(task_id, "upload", run)
+
+
+def camofox_dropzone_upload(selector: str, paths: list, task_id: Optional[str] = None) -> str:
+    """Attach local files to a Dropzone.js-style drop zone. The server tries the native file
+    chooser, a hidden-input setInputFiles and a synthetic drop, and reports which worked."""
+    def run(session: dict[str, Any]) -> str:
+        drop_selector = (selector or ".dropzone").strip() or ".dropzone"
+        data = _post(_tab_path(session, "dropzone-upload"),
+                     {"userId": session["user_id"], "selector": drop_selector, "paths": list(paths)},
+                     timeout=max(_DEFAULT_TIMEOUT, 90))
+        return json.dumps({"success": True, "selector": drop_selector, "uploaded_paths": list(paths),
+                           "strategy": data.get("strategy") if isinstance(data, dict) else None}, ensure_ascii=False)
+    return _with_tab(task_id, "upload", run)
+
+
+def camofox_drag(from_ref: Optional[str] = None, to_ref: Optional[str] = None,
+                 from_x: Optional[float] = None, from_y: Optional[float] = None,
+                 to_x: Optional[float] = None, to_y: Optional[float] = None,
+                 from_selector: Optional[str] = None, to_selector: Optional[str] = None,
+                 waypoints: Optional[list] = None, steps: Optional[int] = None, hold_ms: Optional[int] = None,
+                 release_delay_ms: Optional[int] = None, humanize: Optional[bool] = None,
+                 button: Optional[str] = None, task_id: Optional[str] = None) -> str:
+    """Press-move-release mouse drag (drag-and-drop, sliders, canvas)."""
+    def run(session: dict[str, Any]) -> str:
+        body: dict[str, Any] = {"userId": session["user_id"]}
+        if from_ref:
+            body["fromRef"] = str(from_ref).lstrip("@")
+        elif from_selector:
+            body["fromSelector"] = from_selector
+        if from_x is not None and from_y is not None:
+            body["fromX"], body["fromY"] = from_x, from_y
+        if to_ref:
+            body["toRef"] = str(to_ref).lstrip("@")
+        elif to_selector:
+            body["toSelector"] = to_selector
+        if to_x is not None and to_y is not None:
+            body["toX"], body["toY"] = to_x, to_y
+        for key, value in (("waypoints", waypoints or None), ("steps", steps), ("holdMs", hold_ms),
+                           ("releaseDelayMs", release_delay_ms), ("humanize", humanize), ("button", button or None)):
+            if value is not None:
+                body[key] = value
+        if not any(k in body for k in ("fromRef", "fromSelector", "fromX")) or \
+                not any(k in body for k in ("toRef", "toSelector", "toX")):
+            return tool_error("browser_drag needs a start and an end point — each as a ref, a selector, "
+                              "or x/y coordinates.", success=False)
+        data = _post(_tab_path(session, "drag"), body, timeout=max(_DEFAULT_TIMEOUT, 45))
+        data = data if isinstance(data, dict) else {}
+        return json.dumps({"success": True, "from": data.get("from"), "to": data.get("to")})
+    return _with_tab(task_id, "drag", run)
+
+
+def camofox_mouse_wheel(delta_y: float = 0, delta_x: float = 0, ref: Optional[str] = None,
+                        x: Optional[float] = None, y: Optional[float] = None, task_id: Optional[str] = None) -> str:
+    """Real mouse wheel at an element (ref), coordinates, or the viewport centre."""
+    if not delta_x and not delta_y:
+        return tool_error("browser_mouse_wheel needs a non-zero delta_x or delta_y.", success=False)
+
+    def run(session: dict[str, Any]) -> str:
+        body: dict[str, Any] = {"userId": session["user_id"], "deltaX": delta_x, "deltaY": delta_y}
+        if ref:
+            body["ref"] = str(ref).lstrip("@")
+        elif x is not None and y is not None:
+            body["x"], body["y"] = x, y
+        data = _post(_tab_path(session, "mouse-wheel"), body, timeout=max(_DEFAULT_TIMEOUT, 30))
+        data = data if isinstance(data, dict) else {}
+        return json.dumps({"success": True, "x": data.get("x"), "y": data.get("y"), "deltaX": delta_x, "deltaY": delta_y})
+    return _with_tab(task_id, "scroll", run)
