@@ -1,8 +1,8 @@
 """Agent-facing tool: respond to a native JS dialog captured by the CDP supervisor.
 
 Response-only: the agent reads ``pending_dialogs`` from ``browser_snapshot``,
-then calls ``browser_dialog(action=...)``. Gated on ``_browser_cdp_check`` so it
-appears together with ``browser_cdp``. Design: ``website/docs/developer-guide/browser-supervisor.md``.
+then calls ``browser_dialog(action=...)``. hermes-mods: falls back to agent-browser's own
+``dialog`` command (dialogs in any tab), and is offered whenever the browser tools are. Design: ``website/docs/developer-guide/browser-supervisor.md``.
 """
 
 from __future__ import annotations
@@ -16,22 +16,9 @@ from tools.registry import registry
 BROWSER_DIALOG_SCHEMA: dict[str, Any] = {
     "name": "browser_dialog",
     "description": (
-        "Respond to a native JavaScript dialog (alert / confirm / prompt / "
-        "beforeunload) that is currently blocking the page.\n\n"
-        "**Workflow:** call ``browser_snapshot`` first — if a dialog is open, "
-        "it appears in the ``pending_dialogs`` field with ``id``, ``type``, "
-        "and ``message``. Then call this tool with ``action='accept'`` or "
-        "``action='dismiss'``.\n\n"
-        "**Prompt dialogs:** pass ``prompt_text`` to supply the response "
-        "string. Ignored for alert/confirm/beforeunload.\n\n"
-        "**Multiple dialogs:** if more than one dialog is queued (rare — "
-        "happens when a second dialog fires while the first is still open), "
-        "pass ``dialog_id`` from the snapshot to disambiguate.\n\n"
-        "**Availability:** only present when a CDP-capable backend is "
-        "attached — Browserbase sessions, local Chromium-family browser via "
-        "``/browser connect``, or ``browser.cdp_url`` in config.yaml. "
-        "Not available on Camofox (REST-only) or the default Playwright "
-        "local browser (CDP port is hidden)."
+        "Answer a native JS dialog (alert, confirm, prompt, beforeunload) "
+        "that blocks the page. Open dialogs appear in browser_snapshot's "
+        "`pending_dialogs` (id, type, message)."
     ),
     "parameters": {
         "type": "object",
@@ -40,31 +27,45 @@ BROWSER_DIALOG_SCHEMA: dict[str, Any] = {
                 "type": "string",
                 "enum": ["accept", "dismiss"],
                 "description": (
-                    "'accept' clicks OK / returns the prompt text. "
-                    "'dismiss' clicks Cancel / returns null from prompt(). "
-                    "For ``beforeunload`` dialogs: 'accept' allows the "
-                    "navigation, 'dismiss' keeps the page."
+                    "'accept' = OK, submit prompt_text, or allow leaving "
+                    "(beforeunload). 'dismiss' = Cancel, null from prompt(), "
+                    "or stay on the page."
                 ),
             },
             "prompt_text": {
                 "type": "string",
-                "description": (
-                    "Response string for a ``prompt()`` dialog. Ignored for "
-                    "other dialog types. Defaults to empty string."
-                ),
+                "description": "Answer for a prompt() dialog (default empty); ignored otherwise.",
             },
             "dialog_id": {
                 "type": "string",
-                "description": (
-                    "Specific dialog to respond to, from "
-                    "``browser_snapshot.pending_dialogs[].id``. Required "
-                    "only when multiple dialogs are queued."
-                ),
+                "description": "From pending_dialogs[].id; only when several dialogs are queued.",
             },
         },
         "required": ["action"],
     },
 }
+
+
+def _agent_browser_dialog(action: str, prompt_text: Optional[str], task_id: Optional[str]) -> Optional[dict[str, Any]]:
+    """Answer the dialog through agent-browser (``dialog accept [text]`` / ``dialog dismiss``).
+
+    hermes-mods: the CDP supervisor listens on ONE tab (the first one it attached to), so a
+    dialog opened in any other tab is invisible to it, while agent-browser sees dialogs on the
+    tab it acts on.
+    """
+    try:
+        from tools import browser_tool as bt
+        from tools import browser_tool_session as bt_session
+    except Exception:
+        return None
+    verb = "accept" if action == "accept" else "dismiss"
+    args = [verb] + ([prompt_text] if verb == "accept" and prompt_text is not None else [])
+    res = bt_session._run_browser_command(bt._last_session_key(task_id or "default"), "dialog", args, timeout=15)
+    if res.get("success"):
+        data = dict(res.get("data") or {})
+        data.pop("lifecycle", None)
+        return {"success": True, "action": verb, "via": "agent-browser", "dialog": data}
+    return {"success": False, "error": res.get("error", "dialog command failed")}
 
 
 def browser_dialog(
@@ -73,22 +74,27 @@ def browser_dialog(
     dialog_id: Optional[str] = None,
     task_id: Optional[str] = None,
 ) -> str:
-    """Respond to a pending dialog on the active task's CDP supervisor."""
-    supervisor = SUPERVISOR_REGISTRY.get(task_id or "default")
+    """Respond to a pending dialog: the task's CDP supervisor first, agent-browser otherwise."""
+    effective_task_id = task_id or "default"
+    supervisor = SUPERVISOR_REGISTRY.get(effective_task_id)
     if supervisor is None:
-        return json.dumps({
-            "success": False,
-            "error": (
-                "No CDP supervisor is attached to this task. Either the "
-                "browser backend doesn't expose CDP (Camofox, default "
-                "Playwright) or no browser session has been started yet. "
-                "Call browser_navigate or /browser connect first."
-            ),
-        })
-    result = supervisor.respond_to_dialog(action=action, prompt_text=prompt_text, dialog_id=dialog_id)
-    if result.get("ok"):
-        return json.dumps({"success": True, "action": action, "dialog": result.get("dialog", {})})
-    return json.dumps({"success": False, "error": result.get("error", "unknown error")})
+        try:
+            from tools import browser_tool as bt
+            supervisor = SUPERVISOR_REGISTRY.get(bt._last_session_key(effective_task_id))
+        except Exception:
+            supervisor = None
+    sup_error = None
+    if supervisor is not None:
+        result = supervisor.respond_to_dialog(action=action, prompt_text=prompt_text, dialog_id=dialog_id)
+        if result.get("ok"):
+            return json.dumps({"success": True, "action": action, "dialog": result.get("dialog", {})})
+        sup_error = result.get("error", "unknown error")
+    fallback = _agent_browser_dialog(action, prompt_text, task_id)
+    if fallback is not None and fallback.get("success"):
+        return json.dumps(fallback, ensure_ascii=False)
+    error = (fallback or {}).get("error") or sup_error or (
+        "No dialog is open and no browser session exists yet. Call browser_navigate first.")
+    return json.dumps({"success": False, "error": error}, ensure_ascii=False)
 
 
 def _browser_dialog_check() -> bool:
@@ -98,12 +104,24 @@ def _browser_dialog_check() -> bool:
     return _browser_cdp_check()
 
 
+def _browser_dialog_check_or_browser() -> bool:
+    """hermes-mods: offered whenever the browser tools are - the agent-browser fallback answers
+    dialogs without a CDP endpoint reachable at schema time."""
+    if _browser_dialog_check():
+        return True
+    try:
+        from tools.browser_tool_install import check_browser_requirements
+        return bool(check_browser_requirements())
+    except Exception:
+        return False
+
+
 registry.register(
     name="browser_dialog",
     toolset="browser-cdp",
     schema=BROWSER_DIALOG_SCHEMA,
     handler=lambda args, **kw: browser_dialog(action=args.get("action", ""), prompt_text=args.get("prompt_text"),
                                               dialog_id=args.get("dialog_id"), task_id=kw.get("task_id")),
-    check_fn=_browser_dialog_check,
+    check_fn=_browser_dialog_check_or_browser,
     emoji="💬",
 )
