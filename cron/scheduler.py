@@ -2832,6 +2832,10 @@ def run_one_job(
 
     execution_id = str(job["execution_id"])
     note_cron_execution(job)
+    # LOCAL MOD (cron/gpu_arbiter.py): single-GPU admission, checked before paying for a worker.
+    from cron import scheduler_gpu_gate as _gpu_gate
+    if _gpu_gate.deferred_by_gate(job, execution_id, adapters, loop):
+        return True
     external_owner = os.environ.get("_HERMES_CRON_EXTERNAL_WORKER") == execution_id
     if not external_owner:
         try:
@@ -2897,7 +2901,11 @@ def run_one_job(
         _running_fire_owners.setdefault(_fire_key, {})[execution_token] = (
             fire_owner or None, profile_home)
     try:
-        with self_removal_delivery_scope(job["id"]):
+        # LOCAL MOD (cron/gpu_arbiter.py): the process that runs the job holds the GPU lease.
+        with self_removal_delivery_scope(job["id"]), _gpu_gate.gpu_run_lease(
+                job, execution_id, adapters, loop) as _gpu_admitted:
+            if not _gpu_admitted:
+                return True
             return _run_with_fire_claim_heartbeat(
                 job,
                 lambda lost_ownership: _run_one_job_body(
@@ -3120,6 +3128,11 @@ def _save_compose_deliver(
         # and wrongly swallowed a real report that merely quoted "[SILENT]" mid-sentence (#51438, #46917).
         logger.info("Job '%s': agent returned %s — skipping delivery", job["id"], SILENT_MARKER)
         d.should_deliver = False
+
+    if d.should_deliver:
+        # LOCAL MOD (cron/gpu_arbiter.py): say so when the GPU arbiter held this run back.
+        from cron.scheduler_gpu_gate import append_deferral_note
+        deliver_content = append_deferral_note(job, deliver_content)
 
     if d.should_deliver and fence.lost():
         d.should_deliver = False

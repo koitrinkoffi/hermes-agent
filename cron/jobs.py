@@ -1737,6 +1737,49 @@ def _normalize_reasoning_effort(value: Any) -> Optional[str]:
     return text
 
 
+def _normalize_gpu_policy(value: Any) -> Optional[str]:
+    """Per-job GPU arbitration policy (LOCAL MOD, cron/gpu_arbiter.py). Thin delegation so the
+    grammar has one definition; imported lazily so an arbiter import error can never become a
+    cron-store import error. None for unset, canonical lowercase value, or ValueError."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    from cron.gpu_arbiter import normalize_gpu_policy
+
+    return normalize_gpu_policy(value)
+
+
+GPU_DEFERRAL_KEY = "gpu_deferral"
+
+
+def defer_job_for_gpu(
+    job_id: str, delay_seconds: float, *, rearm: bool = True, expected_owner: Optional[str] = None,
+) -> bool:
+    """Stand a fire down for the GPU arbiter (LOCAL MOD, cron/gpu_arbiter.py); True when the
+    record was updated.
+
+    Not running the fire is not enough: the tick advanced ``next_run_at`` past this occurrence
+    before dispatch and ``claim_job_for_fire`` advanced it again, so a plain skip would DROP the
+    occurrence (a daily 07:30 job would silently skip the day). ``rearm`` parks ``next_run_at``
+    ``delay_seconds`` out and records the instant under ``gpu_deferral``. The fire claim is
+    released on every path: it was taken for a run that is not happening, and left behind it
+    makes the retry look like a double fire until the claim TTL expires. ``expected_owner``
+    fences the write: a claim another fire has taken since is left alone."""
+    def apply(jobs, _i, job):
+        claim = job.get("fire_claim")
+        if expected_owner and isinstance(claim, dict) and claim.get("by") != expected_owner:
+            return False
+        if rearm:
+            retry_at = _seconds_after(_hermes_now(), max(1.0, float(delay_seconds))).isoformat()
+            job["next_run_at"] = retry_at
+            job[GPU_DEFERRAL_KEY] = {
+                "at": retry_at, "expr": (job.get("schedule") or {}).get("expr")}
+        job["fire_claim"] = None
+        save_jobs(jobs)
+        return True
+
+    return _with_job(job_id, apply, False)
+
+
 # Normalizers for create_job (all fields) / update_job (present fields). Invalid values raise BEFORE
 # storing.
 _CREATE_FIELD_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
@@ -1761,6 +1804,8 @@ _UPDATE_FIELD_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
     "monitor_url": _normalize_job_optional_text,
     "interpreter": _normalize_job_optional_text,
     "reasoning_effort": _normalize_reasoning_effort,
+    # LOCAL MOD (cron/gpu_arbiter.py): CLI-only lane like reasoning_effort.
+    "gpu_policy": _normalize_gpu_policy,
 }
 
 
@@ -1811,6 +1856,9 @@ def create_job(
     paused_reason: Optional[str] = None,
     pinned: bool = False,
     interpreter: Optional[str] = None,
+    # LOCAL MOD (cron/gpu_arbiter.py): user-owned like model/reasoning_effort, absent from the
+    # cronjob tool SCHEMA so an agent cannot give its own job priority over the user's session.
+    gpu_policy: Optional[str] = None,
 ) -> dict[str, Any]:
     """Create a new cron job and return the stored record.
 
@@ -1845,6 +1893,7 @@ def create_job(
     normalized_skills = _normalize_skill_list(skill, skills)
     normalized_attach = attach_to_session if isinstance(attach_to_session, bool) else None
     normalized_reasoning_effort = _normalize_reasoning_effort(reasoning_effort)
+    normalized_gpu_policy = _normalize_gpu_policy(gpu_policy)
 
     _validate_job_mode_invariants(f["monitor_script"], f["monitor_url"], f["no_agent"], f["script"])
     prompt_text = _coerce_job_text(prompt).strip()
@@ -1909,6 +1958,7 @@ def create_job(
     for key, value in (
         ("attach_to_session", normalized_attach), ("reasoning_effort", normalized_reasoning_effort),
         ("failure_deliver", f["failure_deliver"]), ("interpreter", f["interpreter"]),
+        ("gpu_policy", normalized_gpu_policy),
     ):
         if value is not None:
             job[key] = value
@@ -2367,6 +2417,8 @@ def _record_run_outcome(
     # Clear both claims: the run is over, so the job is claimable again.
     job["fire_claim"] = None
     job.pop("pending_slot", None)
+    # LOCAL MOD (cron/gpu_arbiter.py): the run the GPU arbiter re-armed has happened.
+    job.pop(GPU_DEFERRAL_KEY, None)
     if job.get("run_claim") is not None:  # keep key absence for legacy records
         job["run_claim"] = None
 

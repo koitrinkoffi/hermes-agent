@@ -71,6 +71,7 @@ class TurnFacadeMixin:
             else ""
         )
         relay_lease = relay_turn = lease = None
+        gpu_holder = None  # LOCAL MOD: single-GPU arbiter lease (cron/gpu_arbiter.py)
         # Scope tokens start None: early returns leave the try before the set_*() calls and
         # the finally resets each one unconditionally.
         token = affinity_token = acct_token = None
@@ -143,6 +144,16 @@ class TurnFacadeMixin:
             # A host that owns this thread (Hermes Console) may cancel the turn cross-thread.
             with bind_subagent_parent(self), scoped_runtime_main({}), track_in_interrupt_scope(self):
                 try:
+                    # LOCAL MOD: take the single-GPU lease so a cron run cannot generate
+                    # underneath this turn (cron/gpu_arbiter.py). Taken after the session turn
+                    # lease, inside the try whose finally releases it, so no early return can
+                    # leak it. It never blocks the turn: an interrupt or the wait cap proceeds
+                    # without it.
+                    try:
+                        from cron.gpu_arbiter import acquire_for_turn
+                        gpu_holder = acquire_for_turn(self, task_context["platform"])
+                    except Exception:
+                        logger.debug("gpu_arbiter unavailable; turn unarbitrated", exc_info=True)
                     if lease is not None:
                         lease.start()
                     result = run_conversation(
@@ -157,6 +168,13 @@ class TurnFacadeMixin:
                         prelude=prelude,
                     )
                 finally:
+                    # LOCAL MOD: release the GPU first so a queued cron job can start the moment
+                    # this turn ends, not after the transcript flush.
+                    if gpu_holder:
+                        with suppress(Exception):
+                            from cron.gpu_arbiter import release_for_turn
+                            release_for_turn(self, gpu_holder)
+                        gpu_holder = None
                     # Post-loop relay/task finalization must not receive a late refresh interrupt;
                     # the interrupt clear itself waits for the thread join in the outer finally.
                     if lease is not None:

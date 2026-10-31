@@ -251,15 +251,42 @@ def _job_rows(job: dict[str, Any]) -> list[tuple[str, str]]:
         ("Last run", f"{job.get('last_run_at', '?')}  {_last_run_display(job)}"
          if job.get("last_status") else ""),
         ("Dispatch", _dispatch_display(job.get("last_dispatch"))),
-        ("Execution", f"{latest_execution.get('status', '?')}  {latest_execution.get('id', '?')}"
+        ("Execution", f"{_execution_status(latest_execution)}  {latest_execution.get('id', '?')}"
          if latest_execution else "")]
     return [
         ("Name", job.get("name", "(unnamed)")),
         ("Schedule", job.get("schedule_display", job.get("schedule", {}).get("value", "?"))),
         ("Repeat", f"{repeat_info.get('completed', 0)}/{repeat_times}" if repeat_times else "∞"),
         _next_run_row(job),
+    ] + _gpu_deferral_rows(job) + [
         ("Deliver", deliver if isinstance(deliver, str) else ", ".join(deliver)),
     ] + [(label, value) for label, value in optional if value]
+
+
+# LOCAL MOD (cron/gpu_arbiter.py): a GPU deferral finishes its execution row as failed (there is
+# no "deferred" terminal state upstream), which reads as a broken job; name what happened.
+_GPU_DEFER_ERROR_PREFIX = "Deferred by the GPU arbiter"
+
+
+def _execution_status(execution: dict[str, Any]) -> str:
+    if str(execution.get("error") or "").startswith(_GPU_DEFER_ERROR_PREFIX):
+        return "deferred (GPU busy)"
+    return str(execution.get("status", "?"))
+
+
+def _gpu_deferral_rows(job: dict[str, Any]) -> list[tuple[str, str]]:
+    """A job held back by the GPU arbiter is otherwise silent: it delivers nothing and its
+    last_status still shows the previous run."""
+    try:
+        from cron.gpu_arbiter import deferral_summary
+
+        summary = deferral_summary(job.get("id", ""))
+    except Exception:
+        summary = None
+    if not summary:
+        return []
+    count, waited = summary
+    return [("Deferred", color(f"{count}x, waiting {int(waited // 60)}m for the GPU", Colors.YELLOW))]
 
 
 def _short_reason(text: Any, limit: int = 120) -> str:
@@ -762,7 +789,9 @@ _JOB_ARG_FIELDS = (("name", "name"), ("deliver", "deliver"), ("failure_deliver",
                    ("model", "model"), ("provider", "model_provider"), ("pinned", "pinned"),
                    ("monitor_script", "monitor_script"), ("monitor_url", "monitor_url"),
                    ("continuity", "continuity"), ("reasoning_effort", "reasoning_effort"),
-                   ("interpreter", "interpreter"))
+                   ("interpreter", "interpreter"),
+                   # LOCAL MOD: CLI-only lane, absent from CRONJOB_SCHEMA (cron/gpu_arbiter.py).
+                   ("gpu_policy", "gpu_policy"))
 
 
 def _job_api_kwargs(args) -> dict[str, Any]:
@@ -900,6 +929,12 @@ def _run_outcome(job: dict[str, Any]) -> str:
     if job.get("execution_mode") == "background":
         return "Running in background."
     if job.get("executed"):
+        # LOCAL MOD (cron/gpu_arbiter.py): a deferral is neither a success nor a failure, the
+        # job never ran; "failed" sent people hunting for a bug that was the arbiter working.
+        error = str(job.get("execution_error") or "")
+        if error.startswith(_GPU_DEFER_ERROR_PREFIX):
+            return (f"Not run: {error[len('Deferred by the '):]}.\n"
+                    "  It will be retried once the GPU is free.")
         return f"Ran now: {'succeeded' if job.get('execution_success') else 'failed'}."
     return job.get("execution_skipped") or "It will run on the next scheduler tick."
 
