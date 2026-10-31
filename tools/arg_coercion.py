@@ -188,7 +188,7 @@ def _normalize_json_strings_for_schema(
         if not ((expects_array and trimmed.startswith("[")) or (expects_object and trimmed.startswith("{"))):
             return value
         try:
-            parsed = json.loads(trimmed)
+            parsed = _loads_tolerating_bracket_slips(trimmed)
         except (ValueError, TypeError):
             return value
         if not ((isinstance(parsed, list) and expects_array) or (isinstance(parsed, dict) and expects_object)):
@@ -250,11 +250,59 @@ def _schema_allows_null(schema: dict | None) -> bool:
                for union_key in ("anyOf", "oneOf"))
 
 
+def _open_brackets(text: str) -> str | None:
+    """The closers that would balance ``text`` (JSON strings respected), or None when the text
+    closes a bracket it never opened or ends inside a string."""
+    stack, in_str, esc = [], False, False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "[{":
+            stack.append("]" if ch == "[" else "}")
+        elif ch in "]}":
+            if not stack or stack.pop() != ch:
+                return None
+    return None if in_str else "".join(reversed(stack))
+
+
+def _loads_tolerating_bracket_slips(value: str) -> Any:
+    """json.loads, repairing the two bracket slips Qwen-family models make when they emit an
+    array argument as a JSON string (hermes-mods; 10 of 49 clarify calls in 60 days):
+
+    * a stray closer after the value (``'[{...}]}'``): trailing ``}``/``]`` only;
+    * the last closer(s) missing (``'[{...}'``): appended only when the text ends exactly
+      where the parser ran out, outside a string.
+
+    Any other malformation still fails."""
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError as exc:
+        text = value.strip()
+        if exc.msg.startswith("Extra data"):
+            parsed, end = json.JSONDecoder().raw_decode(text)
+            if text[end:].strip(" \t\r\n}]"):
+                raise
+            return parsed
+        if exc.pos < len(text):
+            raise
+        closers = _open_brackets(text)
+        if not closers:
+            raise
+        return json.loads(text + closers)
+
+
 def _coerce_json(value: str, expected_python_type: type):
     """json.loads *value* when the schema expects array/object; original string on mismatch."""
     name = expected_python_type.__name__
     try:
-        parsed = json.loads(value)
+        parsed = _loads_tolerating_bracket_slips(value)
     except (ValueError, TypeError) as exc:
         logger.warning("coerce_tool_args: failed to parse string as JSON for expected type %s: %s", name, exc)
         return value

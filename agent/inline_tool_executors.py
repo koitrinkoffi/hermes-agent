@@ -302,9 +302,23 @@ _RAW_INLINE_TOOL_EXECUTORS: dict[str, InlineToolExecutor] = {
 }
 
 
+def _coerce_inline_args(name: str, args: Any) -> Any:
+    """coerce_tool_args, except that a JSON-looking string it could not parse is kept rather
+    than wrapped into ``[string]`` (hermes-mods): clarify would show the raw JSON as a question.
+    Kept as sent, the tool returns its own error and the model resends."""
+    original = dict(args) if isinstance(args, dict) else None
+    out = coerce_tool_args(name, args)
+    if original is None or not isinstance(out, dict):
+        return out
+    for key, value in original.items():
+        if isinstance(value, str) and value.lstrip().startswith(("[", "{")) and out.get(key) == [value]:
+            out[key] = value
+    return out
+
+
 def _coerced(name: str, executor: InlineToolExecutor) -> InlineToolExecutor:
     def _exec(agent, args: dict, ctx: InlineToolContext) -> Any:
-        return executor(agent, coerce_tool_args(name, args), ctx)
+        return executor(agent, _coerce_inline_args(name, args), ctx)
     return _exec
 
 

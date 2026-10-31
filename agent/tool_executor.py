@@ -38,6 +38,7 @@ from agent import plugin_live_notes
 from agent.lsp import deferred as lsp_deferred
 from agent.inline_tool_executors import (
     INLINE_TOOL_EXECUTORS,
+    _coerce_inline_args,
     InlineToolContext,
     apply_transform_tool_result,
     emit_terminal_post_tool_call,
@@ -1694,7 +1695,10 @@ def _resolve_sequential_dispatch(agent, ref: _ToolCallRef, messages: list) -> _S
     if function_name == "delegate_task":
         spinner = _start_quiet_tool_spinner(agent, function_name, function_args, label=_delegate_spinner_label(function_args))
         agent._delegate_spinner = spinner
-        return _SequentialDispatch(agent._dispatch_delegate_task, spinner=spinner, is_delegate=True)
+        # hermes-mods: stringified structured args coerced like the other agent-level tools.
+        return _SequentialDispatch(
+            lambda next_args: agent._dispatch_delegate_task(_coerce_inline_args("delegate_task", next_args)),
+            spinner=spinner, is_delegate=True)
     if agent._context_engine_tool_names and function_name in agent._context_engine_tool_names:
         return _SequentialDispatch(
             execute=lambda next_args: agent.context_compressor.handle_tool_call(function_name, next_args, messages=messages),
