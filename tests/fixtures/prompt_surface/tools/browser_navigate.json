@@ -1,5 +1,5 @@
 {
-  "description": "Open a URL in the browser; returns a compact snapshot with refs (no browser_snapshot needed after). read=true also returns the page text. Use the browser to interact (clicks, forms, logins, dynamic pages); to just read a URL use web_extract, and for raw files and APIs (.json, .md, .csv, raw.githubusercontent.com) use web_extract or curl. Available lightweight retrieval tools: web_search and web_extract.",
+  "description": "Open a URL in the browser; returns a compact snapshot with refs (no browser_snapshot needed after). read=true also returns the page text. Use the browser to interact (clicks, forms, logins, dynamic pages); to just read a URL a lightweight retrieval tool is faster, and for raw files and APIs (.json, .md, .csv, raw.githubusercontent.com) use a text-extraction tool or curl. Available lightweight retrieval tools: web_search and web_extract.",
   "name": "browser_navigate",
   "parameters": {
     "properties": {

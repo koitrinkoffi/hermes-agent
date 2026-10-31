@@ -480,7 +480,7 @@ atexit.register(_lifecycle._stop_browser_cleanup_thread)
 BROWSER_TOOL_SCHEMAS = [
     {
         "name": "browser_navigate",
-        "description": "Open a URL in the browser; returns a compact snapshot with refs (no browser_snapshot needed after). read=true also returns the page text. Use the browser to interact (clicks, forms, logins, dynamic pages); to just read a URL use web_extract, and for raw files and APIs (.json, .md, .csv, raw.githubusercontent.com) use web_extract or curl.",
+        "description": "Open a URL in the browser; returns a compact snapshot with refs (no browser_snapshot needed after). read=true also returns the page text. Use the browser to interact (clicks, forms, logins, dynamic pages); to just read a URL a lightweight retrieval tool is faster, and for raw files and APIs (.json, .md, .csv, raw.githubusercontent.com) use a text-extraction tool or curl.",
         "parameters": {
             "type": "object",
             "properties": {
