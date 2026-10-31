@@ -67,6 +67,15 @@ def _find_agent_browser(*, validate: bool = True) -> str:
     """
     import pm
 
+    # hermes-mods: explicit override for a locally built agent-browser (the hermes fork: tab index
+    # alias, --prune, --frame-depth, frame-aware eval, snapshot deltas, download fixes). Neither
+    # PM's pinned build nor PATH can select it.
+    override = os.path.expanduser(os.environ.get("HERMES_AGENT_BROWSER_BIN", "").strip())
+    if override:
+        if _agent_browser_candidate_present(override):
+            return override
+        _origin().logger.warning("HERMES_AGENT_BROWSER_BIN=%s is not an executable file; ignoring it", override)
+
     termux = _is_termux_environment()
     if not termux:
         installed = pm.installed_package("agent-browser")

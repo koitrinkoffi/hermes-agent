@@ -203,3 +203,24 @@ def test_resume_hint_lands_on_first_result_only(monkeypatch):
 def test_browser_start_without_managed_path(monkeypatch):
     monkeypatch.setattr(managed, "ensure", lambda task_id: None)
     assert json.loads(managed.browser_start("t"))["success"] is False
+
+
+# ── fork binary override ──────────────────────────────────────────────────────
+
+def test_fork_binary_override_wins(monkeypatch, tmp_path):
+    from tools import browser_tool_install as bt_install
+    fork = tmp_path / "agent-browser-hermes"
+    fork.write_text("#!/bin/sh\n")
+    fork.chmod(0o755)
+    monkeypatch.setenv("HERMES_AGENT_BROWSER_BIN", str(fork))
+    assert bt_install._find_agent_browser() == str(fork)
+
+
+def test_fork_binary_override_ignored_when_missing(monkeypatch, tmp_path):
+    from tools import browser_tool_install as bt_install
+    monkeypatch.setenv("HERMES_AGENT_BROWSER_BIN", str(tmp_path / "missing"))
+    try:
+        found = bt_install._find_agent_browser(validate=False)
+    except FileNotFoundError:
+        found = None
+    assert found != str(tmp_path / "missing")
