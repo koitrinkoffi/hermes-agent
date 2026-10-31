@@ -482,16 +482,16 @@ class StreamTransportMixin:
         if text == self._last_sent_text and not (finalize and self._adapter_requires_finalize):
             return True
         # Fresh-final: replace a long-lived preview with a fresh message, or whenever
-        # the adapter prefers it (Telegram's send path renders richer markdown).  An
-        # explicit hook returning False must NOT be overridden by the time threshold
-        # (delete is best-effort; both messages would stay on screen).  Check the
-        # CLASS (MagicMock auto-creates attrs) plus instance __dict__ (test doubles).
-        has_prefers_hook = (
-            hasattr(type(self.adapter), "prefers_fresh_final_streaming")
-            or "prefers_fresh_final_streaming" in getattr(self.adapter, "__dict__", {}))
+        # the adapter prefers it (Telegram's send path renders richer markdown).
+        # hermes-mods: the explicit fresh_final_after_seconds opt-in wins over an
+        # adapter hook returning False (#47048 vetoed it, and the base adapter now
+        # defines the hook, so the threshold never fired).  A Telegram finalize-by-edit
+        # never fires a push notification; an operator setting a threshold > 0 accepts
+        # the best-effort preview delete in exchange for a notifying final.  Default 0
+        # keeps upstream behaviour.
         prefers_fresh = self._adapter_prefers_fresh_final(text)  # probed every edit (hook contract)
         if finalize and (
-            prefers_fresh or (not has_prefers_hook and self._should_send_fresh_final())
+            prefers_fresh or self._should_send_fresh_final()
         ) and await self._try_fresh_final(text, is_turn_final=is_turn_final):
             return True
         result = await self._edit_message(message_id=self._message_id, content=text,
