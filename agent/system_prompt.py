@@ -271,6 +271,24 @@ def _profile_name_for_home(home: Path) -> str:
         return "default"
 
 
+# ── Local mod: per-block prompt override files ─────────────────────────
+# Any named block below can be replaced by <home>/prompts/<name>.md: file present → its content
+# replaces the upstream text; empty file → the block is dropped; no file → upstream text unchanged.
+# Personal prompt content stays data (like SOUL.md), so upstream syncs never conflict with it.
+# Block names: help_guidance, task_completion, parallel_tool_calls, memory_guidance,
+# session_search_guidance, skills_guidance, steer_channel_note, tool_use_enforcement,
+# google_guidance, openai_guidance (upstream's execution guidance, which 0.22 also gives
+# Qwen/DeepSeek/Kimi-class models), profile_hint, skills_index.
+def _prompt_override(agent: Any, name: str, default: Optional[str]) -> Optional[str]:
+    try:
+        path = (_agent_home(agent) or get_hermes_home()) / "prompts" / f"{name}.md"
+        if path.is_file():
+            return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    return default
+
+
 def _tool_guidance_block(agent: Any) -> Optional[str]:
     """Tool-aware behavioral guidance, injected only when the tools are loaded."""
     names = agent.valid_tool_names
@@ -290,12 +308,14 @@ def _tool_guidance_block(agent: Any) -> Optional[str]:
     if _kanban_guidance is None and "kanban_show" in names and owned_kanban_task():
         _kanban_guidance = KANBAN_GUIDANCE
     tool_guidance = [
-        memory_guidance,
-        SESSION_SEARCH_GUIDANCE if "session_search" in names else None,
-        SKILLS_GUIDANCE if "skill_manage" in names else None,
+        _prompt_override(agent, "memory_guidance", memory_guidance) if memory_guidance else None,
+        _prompt_override(agent, "session_search_guidance", SESSION_SEARCH_GUIDANCE) if "session_search" in names else None,
+        _prompt_override(agent, "skills_guidance", SKILLS_GUIDANCE) if "skill_manage" in names else None,
         _kanban_guidance,
     ]
-    return " ".join(g for g in tool_guidance if g) or None
+    # Local mod: blank lines between blocks (upstream: one space) so each block's markdown title
+    # starts its own section.
+    return "\n\n".join(g for g in tool_guidance if g) or None
 
 
 def _skills_prompt(agent: Any) -> str:
@@ -303,6 +323,11 @@ def _skills_prompt(agent: Any) -> str:
     categories to names-only — never hidden, every name stays visible."""
     if not any(name in agent.valid_tool_names for name in ['skills_list', 'skill_view', 'skill_manage']):
         return ""
+    # Local mod: <home>/prompts/skills_index.md replaces the whole generated index (a curated core
+    # list + a search reflex); the full index stays reachable on demand through skills_list.
+    _override = _prompt_override(agent, "skills_index", None)
+    if _override is not None:
+        return _override
     import model_tools
     avail_toolsets = {model_tools.get_toolset_for_tool(tool_name) for tool_name in agent.valid_tool_names} - {None, ""}
     try:
@@ -561,27 +586,27 @@ def _guidance_parts(agent: Any) -> list[str]:
     parts: list[str] = []
     if agent.valid_tool_names:
         parts += [
-            text for flag, text in (
-                ("_task_completion_guidance", TASK_COMPLETION_GUIDANCE),
-                ("_parallel_tool_call_guidance", PARALLEL_TOOL_CALL_GUIDANCE),
+            _prompt_override(agent, name, text) for flag, name, text in (
+                ("_task_completion_guidance", "task_completion", TASK_COMPLETION_GUIDANCE),
+                ("_parallel_tool_call_guidance", "parallel_tool_calls", PARALLEL_TOOL_CALL_GUIDANCE),
             ) if getattr(agent, flag, True)
         ]
     parts.append(_tool_guidance_block(agent))  # None/empty entries are dropped by _join_tier
     if not agent.valid_tool_names:
         return parts
     # Steering only lands inside tool results, so only reachable with tools.
-    parts.append(STEER_CHANNEL_NOTE)
+    parts.append(_prompt_override(agent, "steer_channel_note", STEER_CHANNEL_NOTE))
     # agent.tool_use_enforcement / agent.execution_guidance: "auto" (default)
     # matches the hardcoded model lists; true/false force; a list gives custom
     # model-name substrings.  Execution guidance is an independent gate so
     # DeepSeek/Kimi/Qwen-class models get it even with enforcement off.
     if _model_gate(agent._tool_use_enforcement, agent.model, TOOL_USE_ENFORCEMENT_MODELS):
-        parts.append(TOOL_USE_ENFORCEMENT_GUIDANCE)
+        parts.append(_prompt_override(agent, "tool_use_enforcement", TOOL_USE_ENFORCEMENT_GUIDANCE))
         if any(g in (agent.model or "").lower() for g in ("gemini", "gemma")):
-            parts.append(GOOGLE_MODEL_OPERATIONAL_GUIDANCE)
+            parts.append(_prompt_override(agent, "google_guidance", GOOGLE_MODEL_OPERATIONAL_GUIDANCE))
     if _model_gate(getattr(agent, "_execution_guidance", "auto"), agent.model, EXECUTION_GUIDANCE_MODELS):
         from agent.prompt_builder import execution_guidance_text
-        parts.append(execution_guidance_text(agent.valid_tool_names))
+        parts.append(_prompt_override(agent, "openai_guidance", execution_guidance_text(agent.valid_tool_names)))
     return parts
 
 
@@ -744,19 +769,23 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     # Model context window scales the context-file caps; stable per conversation.
     _cc_len = getattr(getattr(agent, "context_compressor", None), "context_length", None)
     _ctx_len = _cc_len if isinstance(_cc_len, int) and _cc_len > 0 else None
+    # Local mod: typed subagents (delegate_task agent_type=...) run on a bare prompt: the agent-type
+    # file body, delivered as the ephemeral system prompt, is their whole scaffold.
+    if getattr(agent, "_bare_prompt", False):
+        return {"stable": "", "context": "", "volatile": ""}
     # ── Stable tier ────────────────────────────────────────────────
     stable_parts, _soul_loaded = _identity_parts(agent, _ctx_len)
     # The skill_view() pointer dangles without skill tools OR without the
     # hermes-agent skill installed, so the variant is chosen after the skills
     # index is built; this slot holds its position.
     _help_guidance_slot = len(stable_parts)
-    stable_parts.append(HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS)
+    stable_parts.append(_prompt_override(agent, "help_guidance", HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS))
     stable_parts.extend(_guidance_parts(agent))
     skills_prompt = _skills_prompt(agent)
     # Skill-pointer variant requires BOTH skill_view AND the hermes-agent skill
     # in the rendered index (pure string check — inherits the index's stability).
     if "skill_view" in (agent.valid_tool_names or set()) and "- hermes-agent:" in skills_prompt:
-        stable_parts[_help_guidance_slot] = HERMES_AGENT_HELP_GUIDANCE
+        stable_parts[_help_guidance_slot] = _prompt_override(agent, "help_guidance", HERMES_AGENT_HELP_GUIDANCE)
     stable_parts.extend(_alibaba_identity_part(agent))
     # Pinned skills are per-agent constants (resolved once), so they live in the stable prefix.
     stable_parts.extend(_auto_load_parts(agent))
@@ -788,7 +817,7 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     volatile_parts.extend(_plugin_section_blocks(_frozen_plugin_prompt_sections(agent), "after_memory"))
     # The profile line names this home's path, so it rides in the volatile tier: the stable
     # prefix then stays byte-identical across every profile (and home) on the host.
-    volatile_parts.append(_active_profile_line(agent))
+    volatile_parts.append(_prompt_override(agent, "profile_hint", _active_profile_line(agent)))
     volatile_parts.append(_timestamp_line(agent))
     # Keep the renderer-owned runtime anchor after all user/plugin prose so quoted
     # host examples cannot shadow it during persisted-prompt validation.
