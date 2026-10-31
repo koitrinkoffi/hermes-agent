@@ -51,6 +51,27 @@ _HERMES_CORE_TOOLS = [
     "computer_use",
     # Service-gated connector account status and authorization links.
     "manage_connections",
+    # hermes-mods: plugin tools pinned core so tool_search never defers them (plugin
+    # tools defer by default; tools.tool_search.defer can only ADD deferrals, not pin).
+    # Unregistered names are skipped, so these cost nothing where the plugin is absent.
+    #
+    # Credential vault (bitwarden plugin): the agent must consult the vault before
+    # asking Koitrin for any login, and a deferred tool it cannot see by name defeats
+    # that (observed: repeated CLI / skill_view / tool_describe fumbles). Delete stays
+    # deferred (destructive; still reachable via tool_search).
+    "bitwarden_search", "bitwarden_fill", "bitwarden_new_password", "bitwarden_edit",
+    # Email (himalaya plugin): nothing else in the base prompt says this agent can do
+    # email, so without a visible tool it answers "no email access" or improvises
+    # himalaya CLI flags. The four entry points cover "check my mail" / "send X an
+    # email"; copy/move are pinned too because mailflow-process labels every mail with
+    # them, and with only compose visible it sent copy arguments to compose, the one
+    # tool that can send mail. The rest of himalaya_* stays deferred.
+    "himalaya_envelope_list", "himalaya_envelope_search",
+    "himalaya_message_read", "himalaya_message_compose",
+    "himalaya_message_copy", "himalaya_message_move",
+    # Local image/music generation (comfyui plugin): the built-in image_gen/video_gen
+    # toolsets are disabled here, so nothing else signals the agent can generate at all.
+    "comfyui_generate",
 ]
 
 # Webhook payloads are untrusted third-party content: no file/system execution.
