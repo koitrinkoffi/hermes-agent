@@ -894,6 +894,69 @@ def _at_ref(ref: str) -> str:
     return ref if ref.startswith("@") else f"@{ref}"
 
 
+def _normalize_tab_payload(data: Any, include_target_id: bool = False) -> tuple[list[dict[str, Any]], Optional[int]]:
+    """agent-browser ``tab list`` output as ``(tabs, active_index)`` in a stable Hermes shape
+    (hermes-mods). Tabs carry a 1-based ``index``, title, url, active, and the stable handle
+    ``id`` ("t2") that ``tab switch``/``close`` take; ``include_target_id`` keeps the CDP
+    targetId for internal routing (the model addresses tabs by position or by ``id``)."""
+    active_index: Optional[int] = None
+    raw_tabs: Any = data
+    if isinstance(data, dict):
+        raw_tabs = data.get("tabs")
+        if raw_tabs is None:
+            raw_tabs = next((data[k] for k in ("data", "items", "list") if isinstance(data.get(k), list)), None)
+        active_index = data.get("active_index") or data.get("activeIndex")
+    if not isinstance(raw_tabs, list):
+        raw_tabs = []
+
+    tabs: list[dict[str, Any]] = []
+    for pos, item in enumerate(raw_tabs, start=1):
+        if isinstance(item, dict):
+            entry = {
+                "index": pos,
+                "title": item.get("title") or item.get("name") or "",
+                "url": item.get("url") or item.get("href") or "",
+                "active": bool(item.get("active") or item.get("current") or item.get("selected")),
+            }
+            tab_handle = item.get("tabId") or item.get("tab_id") or item.get("id")
+            if tab_handle:
+                entry["id"] = str(tab_handle)
+            if item.get("label"):
+                entry["label"] = item["label"]
+            if include_target_id and item.get("targetId"):
+                entry["target_id"] = item["targetId"]
+        else:
+            entry = {"index": pos, "title": str(item), "url": "", "active": False}
+        tabs.append(entry)
+        if entry["active"]:
+            active_index = entry["index"]
+
+    if active_index is not None:
+        try:
+            active_index = int(active_index)
+        except (TypeError, ValueError):
+            active_index = None
+    return tabs, active_index
+
+
+def _active_tab_target_id(effective_task_id: str) -> Optional[str]:
+    """CDP targetId of the tab agent-browser acts on, None if unknown (hermes-mods).
+
+    The CDP supervisor's own page session stays bound to the tab that existed when it
+    attached; an eval routed by this id runs where click/snapshot act."""
+    try:
+        res = _session._run_browser_command(effective_task_id, "tab", ["list"], timeout=10)
+        if not res.get("success"):
+            return None
+        tabs, _active = _normalize_tab_payload(res.get("data", {}), include_target_id=True)
+        if len(tabs) <= 1:
+            return tabs[0].get("target_id") if tabs else None
+        return next((t.get("target_id") for t in tabs if t.get("active")), None)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("active tab lookup failed: %s", exc)
+    return None
+
+
 def browser_click(ref: str, task_id: Optional[str] = None) -> str:
     """Click the element ``ref`` (e.g. "@e5")."""
     if _is_camofox_mode():
@@ -1374,3 +1437,20 @@ for _name, _emoji, _check_fn, _defaults, *_extra in _BROWSER_TOOL_TABLE:
     registry.register(name=_name, toolset="browser", schema=_BROWSER_SCHEMA_MAP[_name],
                       handler=_routed_handler(_name, _fallback_call(_name, _defaults, *_extra)),
                       check_fn=_check_fn, emoji=_emoji)
+
+
+# Names out-of-tree hermes-mods plugins (bitwarden browser_fill) still import from
+# ``tools.browser_tool``; resolved lazily so patches on the owning module apply.
+_COMPAT_NAMES = {
+    "_run_browser_command": "tools.browser_tool_session",
+    "_resolve_cdp_override": "tools.browser_tool_cdp",
+    "_get_dialog_policy_config": "tools.browser_tool_cdp",
+}
+
+
+def __getattr__(name: str):
+    owner = _COMPAT_NAMES.get(name)
+    if owner is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+    return getattr(importlib.import_module(owner), name)

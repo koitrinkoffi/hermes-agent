@@ -18,6 +18,7 @@ from hermes_cli._subprocess_compat import windows_hide_flags
 from hermes_constants import hermes_home_key
 from tools.browser_tool_origin import origin as _bt
 from tools import browser_tool_cdp as _cdp
+from tools import browser_managed as _managed
 from tools import browser_tool_cloud as _cloud
 from tools import browser_tool_install as _install
 from tools import browser_tool_lifecycle as _lifecycle
@@ -279,7 +280,13 @@ def _create_local_session(task_id: str, allow_real_profile: bool = True) -> dict
     ``real_profile_unavailable`` so the first navigation tells the model it is signed out. The
     hybrid private-URL sidecar passes ``allow_real_profile=False``: the user's cookie jar must
     not reach an arbitrary internal host the model chose.
+
+    hermes-mods: ``browser.local.profile_dir`` wins over both - every task shares one fixed
+    session on that persistent profile (``tools/browser_managed``).
     """
+    persistent = _managed.persistent_profile_session(task_id)
+    if persistent is not None:
+        return persistent
     fallback_note = None
     if allow_real_profile:
         cdp_url, err = _real_profile._real_profile_cdp()
@@ -329,6 +336,10 @@ def _local_backend_process_dead(session_info: dict[str, Any]) -> bool:
 def _create_cdp_session(task_id: str, cdp_url: str) -> dict[str, str]:
     """Session connecting to a user-supplied CDP endpoint."""
     info = _session_record("cdp", cdp_url, {"cdp_override": True})
+    if _managed.is_managed_cdp_url(cdp_url):
+        # hermes-mods: one shared daemon for the managed browser, like the fixed session name
+        # of the persistent-profile backend.
+        info["session_name"] = _managed.MANAGED_CDP_SESSION_NAME
     _bt.logger.info("Created CDP browser session %s → %s for task %s",
                 info["session_name"], _bt._sanitize_url_for_logs(cdp_url), task_id)
     return info
@@ -362,7 +373,13 @@ def _create_cloud_session_or_fallback(task_id: str, provider) -> dict[str, Any]:
 
 def _create_session_for_key(task_id: str, force_local: bool) -> dict[str, Any]:
     """Fresh session for ``task_id`` (runs OUTSIDE the lock: cloud mode makes a network call).
-    Precedence: CDP override > hybrid local sidecar (never real-profile) > cloud > local."""
+    Precedence: CDP override > hybrid local sidecar (never real-profile) > cloud > local.
+
+    hermes-mods: the managed browser is launched (or joined) first, which points
+    ``BROWSER_CDP_URL`` at it before the override below is resolved; every browser tool creates
+    its session here, so none has to open the window itself."""
+    if not force_local:
+        _managed.ensure(task_id)
     cdp_override = _cdp._get_cdp_override()
     if cdp_override and not force_local:
         return _create_cdp_session(task_id, cdp_override)
@@ -912,7 +929,11 @@ def _dispatch_browser_command(
             # a DevTools endpoint, so the session's daemon attaches to the port it advertises instead.
             # Same daemon (keyed by --session) either way, so snapshot refs stay valid across commands.
             backend_args += ["--cdp", str(bd_port)]
-        if _cloud._is_headed_mode():
+        # hermes-mods: a persistent-profile session passes --profile (and --headed when
+        # browser.local.headed) on EVERY invocation - they are part of the daemon's launch identity.
+        profile_args, local_headed = _managed.launch_args(session_info)
+        backend_args += profile_args
+        if _cloud._is_headed_mode() or local_headed:
             backend_args.append("--headed")
         if engine != "auto" and not _bt._is_camofox_mode():
             backend_args += ["--engine", engine]
@@ -936,10 +957,12 @@ def _run_browser_command(
     args: list[str] | None = None,
     timeout: Optional[int] = None,
     _engine_override: Optional[str] = None,
+    _relaunched: bool = False,
 ) -> dict[str, Any]:
     """Run one agent-browser CLI command against the task's session; returns its parsed JSON.
     ``timeout=None`` reads ``browser.command_timeout``; ``_engine_override`` forces an engine
-    for this call only (Lightpanda fallback retries with Chrome without touching global state)."""
+    for this call only (Lightpanda fallback retries with Chrome without touching global state).
+    ``_relaunched`` marks the single retry after the managed browser was relaunched."""
     if timeout is None:
         timeout = _bt._safe_command_timeout()
     args = args or []
@@ -982,5 +1005,16 @@ def _run_browser_command(
         else:
             fallback_result = _lp._run_chrome_fallback_command(task_id, command, args, timeout)
         return _lp._annotate_lightpanda_fallback(fallback_result, fallback_reason)
+
+    # hermes-mods (tools/browser_managed): re-apply the configured viewport after a navigation on
+    # the persistent profile, and relaunch a managed browser that vanished under us, then retry once.
+    if command == "open" and result.get("success"):
+        viewport = _managed.viewport_args(session_info)
+        if viewport:
+            vp_result = _run_browser_command(task_id, "set", viewport)
+            if not vp_result.get("success"):
+                _bt.logger.debug("viewport re-apply failed: %s", vp_result.get("error"))
+    if not _relaunched and _managed.relaunch_after_refused(task_id, command, result):
+        return _run_browser_command(task_id, command, args, timeout, _engine_override, _relaunched=True)
 
     return result

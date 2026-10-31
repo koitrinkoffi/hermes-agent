@@ -134,7 +134,16 @@ class ClientLifecycleMixin:
                 if owner and owner != task_id:
                     clear_file_ops_cache(owner)
 
-        for step in (kill_processes, lambda: cleanup_vm(task_id), lambda: cleanup_browser(task_id),
+        def release_browser() -> None:
+            # hermes-mods: the persistent browser profile survives agent close - the background
+            # review agent shares the main session_id, so its close() would otherwise tear the
+            # browser down after every turn that used it. The idle reaper and gateway shutdown
+            # still reap it.
+            from tools.browser_managed import is_persistent_browser_session
+            if not is_persistent_browser_session(task_id):
+                cleanup_browser(task_id)
+
+        for step in (kill_processes, lambda: cleanup_vm(task_id), release_browser,
                      release_computer_use, forget_file_state):
             _quietly(step)
 

@@ -2335,7 +2335,8 @@ def handle_max_iterations(agent, messages: list, api_call_count: int) -> str:
 def cleanup_task_resources(agent, task_id: str) -> None:
     """Per-turn VM + browser cleanup for a task. Skips ``cleanup_vm`` for persistent
     terminal envs (``_cleanup_inactive_envs`` reaps them after ``terminal.lifetime_seconds``)
-    and ``cleanup_browser`` in headed mode (the inactivity reaper handles idle sessions)."""
+    and ``cleanup_browser`` in headed mode or on the persistent browser profile (the inactivity
+    reaper handles idle sessions)."""
     def _headed() -> bool:
         try:
             from tools.browser_tool_cloud import _is_headed_mode
@@ -2343,9 +2344,20 @@ def cleanup_task_resources(agent, task_id: str) -> None:
         except Exception:
             return bool(os.environ.get("AGENT_BROWSER_HEADED"))
 
+    def _keep_browser(tid: str) -> bool:
+        # hermes-mods: a persistent-profile session's daemon owns its browser; reaping it per turn
+        # breaks multi-turn browser tasks (a 2FA login that pauses for the user's code).
+        try:
+            from tools.browser_managed import is_persistent_browser_session
+            if is_persistent_browser_session(tid):
+                return True
+        except Exception:
+            pass
+        return _headed()
+
     for label, skip, skip_what, cleanup in (
         ("VM", is_persistent_env, "cleanup_vm for persistent env", lambda: _ra().cleanup_vm(task_id)),
-        ("browser", lambda _tid: _headed(), "cleanup_browser for headed session", lambda: _ra().cleanup_browser(task_id)),
+        ("browser", _keep_browser, "cleanup_browser for headed/persistent session", lambda: _ra().cleanup_browser(task_id)),
     ):
         try:
             if skip(task_id):

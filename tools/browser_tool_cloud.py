@@ -172,8 +172,14 @@ def _is_local_backend() -> bool:
     in agreement.
     """
     _bt = _origin()
-    if _cdp._get_cdp_override_raw():
-        return False
+    # hermes-mods exception (approved by Koitrin 2026-09-29): the managed persistent-profile browser
+    # publishes its OWN loopback endpoint through BROWSER_CDP_URL (tools/browser_managed). It runs on
+    # this host, launched by this process, so its network position is the terminal's.
+    raw = _cdp._get_cdp_override_raw()
+    if raw:
+        from tools.browser_managed import override_is_managed_loopback
+        if not override_is_managed_loopback(raw):
+            return False
     if _bt._is_camofox_mode():
         return True
     if _get_cloud_provider() is not None:

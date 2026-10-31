@@ -188,6 +188,11 @@ def _cleanup_inactive_browser_sessions():
             finally:
                 _forget_session_tracking(task_id, activity=False)
 
+    # hermes-mods: the managed browser outlives Hermes sessions by design, so it has its own
+    # idle policy - closing a session no longer closes a window (tools/browser_managed).
+    from tools import browser_managed
+    browser_managed.maybe_close_idle(_bt.BROWSER_SESSION_INACTIVITY_TIMEOUT)
+
 
 def _human_holds_shared_browser(task_id: str) -> bool:
     """Lease check for the janitor, under the owner's profile scope (the lease is per profile)."""
