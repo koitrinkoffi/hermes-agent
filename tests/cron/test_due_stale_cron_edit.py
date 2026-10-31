@@ -267,3 +267,31 @@ def test_gpu_deferred_oneshot_is_not_wedged_by_its_run_claim(temp_home):
             j["next_run_at"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
     save_jobs(jobs_)
     assert job["id"] in [j["id"] for j in get_due_jobs()]
+
+
+def test_gpu_deferred_manual_run_is_retried_by_the_ticker(temp_home, monkeypatch):
+    """linkedin-process 2026-10-16: the watcher's `hermes cron run` was deferred at
+    10:00 and 12:00 and dropped; the replies waited for the 14:00 tick. A deferred
+    manual run is re-armed, and the stale-schedule guard lets it fire."""
+    import time as _t
+
+    from cron import scheduler_gpu_gate
+    from cron.executions import create_execution
+    from cron.jobs import get_due_jobs, get_job, load_jobs, save_jobs
+
+    jid = _write_cron_job("0 4 1 1 *", datetime.now().astimezone() + timedelta(days=60))
+    execution = create_execution(jid, source="direct")
+    monkeypatch.setattr(scheduler_gpu_gate, "GPU_DEFER_RETRY_SECONDS", 1.0)
+    monkeypatch.setattr("cron.gpu_arbiter._state_path", lambda: temp_home / "arb.json")
+    scheduler_gpu_gate.defer_job(get_job(jid), execution["id"], "session active 163s ago")
+
+    stored = get_job(jid)
+    retry_at = datetime.fromisoformat(stored["next_run_at"])
+    assert retry_at - datetime.now().astimezone() < timedelta(seconds=5)
+    jobs = load_jobs()
+    for j in jobs:
+        if j["id"] == jid:  # pretend the retry time has come
+            j["next_run_at"] = datetime.fromtimestamp(_t.time() - 1).astimezone().isoformat()
+            j["gpu_deferral"]["at"] = j["next_run_at"]
+    save_jobs(jobs)
+    assert jid in [j["id"] for j in get_due_jobs()]

@@ -1760,7 +1760,8 @@ def defer_job_for_gpu(
     Not running the fire is not enough: the tick advanced ``next_run_at`` past this occurrence
     before dispatch and ``claim_job_for_fire`` advanced it again, so a plain skip would DROP the
     occurrence (a daily 07:30 job would silently skip the day). ``rearm`` parks ``next_run_at``
-    ``delay_seconds`` out and records the instant under ``gpu_deferral``. The fire claim is
+    ``delay_seconds`` out and records the instant under ``gpu_deferral``; the scheduler re-arms
+    manual runs too, since their caller may not come back for hours. The fire claim is
     released on every path: it was taken for a run that is not happening, and left behind it
     makes the retry look like a double fire until the claim TTL expires. ``expected_owner``
     fences the write: a claim another fire has taken since is left alone."""

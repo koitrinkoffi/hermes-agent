@@ -34,20 +34,6 @@ def _arbiter():
         return None
 
 
-def _is_tick_fired(execution_id: str) -> bool:
-    """True when this fire came from a ticker rather than a manual run; a property of the
-    INVOCATION, not of the job, so every future cron inherits the right deferral shape: a tick
-    fire must be re-armed or its occurrence is lost, a manual (``direct``) caller re-drives on
-    its own schedule and re-arming would fight it."""
-    try:
-        from cron.executions import get_execution
-
-        execution = get_execution(execution_id) or {}
-        return str(execution.get("source") or "").strip().lower() != "direct"
-    except Exception:
-        return True  # unknown provenance: losing an occurrence is worse than a retry
-
-
 def stamp_deferral_note(job: dict) -> None:
     """End the job's deferral episode now that it runs, and stash the wait on the job so the
     delivery it makes can mention it (a working arbiter stays invisible, a struggling one not)."""
@@ -77,14 +63,17 @@ def defer_job(job: dict, execution_id: str, reason: str, adapters=None, loop=Non
         count, waited, should_alert = 0, 0.0, False
     logger.info("Job '%s': GPU arbiter deferred this run (%s); deferral #%s", name, reason, count)
 
+    # Re-armed for a manual run too (2026-10-17). It used to be refused only, on the idea that
+    # its caller re-drives it, but linkedin_watch.py ticks every 2 h: its processor, deferred at
+    # 10:00 and 12:00 on 2026-10-16, ran at 14:00 and six replies waited four hours for a card.
+    # Re-arming is safe: the ticker retries each minute until the gate admits it, and the run
+    # recomputes next_run_at from the schedule.
     claim = job.get("fire_claim")
     owner = str(claim.get("by") or "") if isinstance(claim, dict) else ""
     try:
         from cron.jobs import defer_job_for_gpu
 
-        defer_job_for_gpu(
-            job["id"], GPU_DEFER_RETRY_SECONDS, rearm=_is_tick_fired(execution_id),
-            expected_owner=owner or None)
+        defer_job_for_gpu(job["id"], GPU_DEFER_RETRY_SECONDS, expected_owner=owner or None)
     except Exception:
         logger.warning("Job '%s': GPU deferral could not update the job record", name, exc_info=True)
 
