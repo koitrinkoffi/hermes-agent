@@ -1,5 +1,5 @@
 {
-  "description": "Scroll the page in a direction. Use this to reveal more content that may be below or above the current viewport. Requires browser_navigate to be called first.",
+  "description": "Scroll the page up or down by about half a screen (for lazy-loaded content or to bring something into view). Content already present in a snapshot or browser_read does not need scrolling.",
   "name": "browser_scroll",
   "parameters": {
     "properties": {
@@ -9,6 +9,22 @@
           "up",
           "down"
         ],
+        "type": "string"
+      },
+      "pause_ms": {
+        "description": "Pause after each scroll for content to load (default 600)",
+        "type": "integer"
+      },
+      "repeat": {
+        "description": "Scroll this many times in one call (max 50), pausing between scrolls so lazy content loads",
+        "type": "integer"
+      },
+      "timeout": {
+        "description": "With `until`: give up after this many seconds (default 60, max 180)",
+        "type": "number"
+      },
+      "until": {
+        "description": "JavaScript condition checked after each scroll; stop as soon as it is true, e.g. \"document.querySelectorAll('.item').length >= 50\"",
         "type": "string"
       }
     },

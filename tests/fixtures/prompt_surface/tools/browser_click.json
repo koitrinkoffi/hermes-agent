@@ -1,5 +1,5 @@
 {
-  "description": "Click on an element identified by its ref ID from the snapshot (e.g., '@e5'). The ref IDs are shown in square brackets in the snapshot output. Requires browser_navigate and browser_snapshot to be called first.",
+  "description": "Click an element by its ref from the latest snapshot (e.g. '@e5'). The result's `observation` gives the page URL and only what changed on the page, so a new browser_snapshot is usually unnecessary. Inside an iframe, select it first with browser_frame. To click something by its visible text or role without a snapshot, use browser_find.",
   "name": "browser_click",
   "parameters": {
     "properties": {

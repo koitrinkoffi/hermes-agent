@@ -12,6 +12,7 @@ import atexit
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -479,7 +480,7 @@ atexit.register(_lifecycle._stop_browser_cleanup_thread)
 BROWSER_TOOL_SCHEMAS = [
     {
         "name": "browser_navigate",
-        "description": "Navigate to a URL in the browser. Initializes the session and loads the page. Must be called before other browser tools. For simple information retrieval, prefer a lightweight retrieval tool when one is available (faster, cheaper). For plain-text endpoints — URLs ending in .md, .txt, .json, .yaml, .yml, .csv, .xml, raw.githubusercontent.com, or any documented API endpoint — prefer an available text-extraction or terminal-fetch tool; the browser stack is overkill and much slower for these. Use browser tools when you need to interact with a page (click, fill forms, dynamic content). Returns a compact page snapshot with interactive elements and ref IDs — no need to call browser_snapshot separately after navigating.",
+        "description": "Open a URL in the browser; returns a compact snapshot with refs (no browser_snapshot needed after). read=true also returns the page text. Use the browser to interact (clicks, forms, logins, dynamic pages); to just read a URL use web_extract, and for raw files and APIs (.json, .md, .csv, raw.githubusercontent.com) use web_extract or curl.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -493,14 +494,26 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_snapshot",
-        "description": "Get a text-based snapshot of the current page's accessibility tree. Returns interactive elements with ref IDs (like @e1, @e2) for browser_click and browser_type. full=false (default): compact view with interactive elements. full=true: complete page content. Snapshots over 15000 chars are truncated or LLM-summarized; when that happens the complete snapshot is saved to a file and the output includes its path so you can page through the rest with read_file. Requires browser_navigate first. Note: browser_navigate already returns a compact snapshot — use this to refresh after interactions that change the page, or with full=true for complete content.",
+        "description": "Get the page's elements with refs (@e5) to click, type into or select as a frame. Not for reading text: use browser_read. Shrink it with selector (CSS or a ref), interactive_only=true or depth; full=true adds every node. Output over 15000 chars is cut, the rest saved to a file. navigate/click/type/press/find already return what changed: call this only for a fresh full view.",
         "parameters": {
             "type": "object",
             "properties": {
                 "full": {
                     "type": "boolean",
-                    "description": "If true, returns complete page content. If false (default), returns compact view with interactive elements only.",
+                    "description": "Include non-interactive nodes too (default false: compact view).",
                     "default": False
+                },
+                "selector": {
+                    "type": "string",
+                    "description": "Only this part of the page: CSS selector or a ref (e.g. 'main', '@e12')."
+                },
+                "interactive_only": {
+                    "type": "boolean",
+                    "description": "Only clickable/typable elements."
+                },
+                "depth": {
+                    "type": "integer",
+                    "description": "Maximum tree depth"
                 }
             },
             "required": []
@@ -508,7 +521,7 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_click",
-        "description": "Click on an element identified by its ref ID from the snapshot (e.g., '@e5'). The ref IDs are shown in square brackets in the snapshot output. Requires browser_navigate and browser_snapshot to be called first.",
+        "description": "Click an element by its ref from the latest snapshot (e.g. '@e5'). The result's `observation` gives the page URL and only what changed on the page, so a new browser_snapshot is usually unnecessary. Inside an iframe, select it first with browser_frame. To click something by its visible text or role without a snapshot, use browser_find.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -522,7 +535,7 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_type",
-        "description": "Type text into an input field identified by its ref ID. Clears the field first, then types the new text. Requires browser_navigate and browser_snapshot to be called first.",
+        "description": "Type into ONE field by its ref (cleared first); returns what changed. Several fields: browser_fill_form. No ref: browser_find(action='fill').",
         "parameters": {
             "type": "object",
             "properties": {
@@ -539,7 +552,7 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_scroll",
-        "description": "Scroll the page in a direction. Use this to reveal more content that may be below or above the current viewport. Requires browser_navigate to be called first.",
+        "description": "Scroll the page up or down by about half a screen (for lazy-loaded content or to bring something into view). Content already present in a snapshot or browser_read does not need scrolling.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -552,14 +565,14 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_back",
-        "description": "Navigate back to the previous page in browser history. Requires browser_navigate to be called first.",
+        "description": "Go back to the previous page in the tab's history.",
         "parameters": {
             "type": "object", "properties": {}, "required": []
         }
     },
     {
         "name": "browser_press",
-        "description": "Press a keyboard key. Useful for submitting forms (Enter), navigating (Tab), or keyboard shortcuts. Requires browser_navigate to be called first.",
+        "description": "Press a keyboard key or chord on the focused element: Enter (submit), Tab, Escape, ArrowDown, Control+a... The result's `observation` shows what changed.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -599,7 +612,7 @@ BROWSER_TOOL_SCHEMAS = [
     },
     {
         "name": "browser_console",
-        "description": "Get browser console output and JavaScript errors from the current page. Returns console.log/warn/error/info messages and uncaught JS exceptions. Use this to detect silent JavaScript errors, failed API calls, and application warnings. Requires browser_navigate to be called first. When 'expression' is provided, evaluates JavaScript in the page context and returns the result — use this for DOM inspection, reading page state, or extracting data programmatically.",
+        "description": "Read the page's console (log/warn/error) and uncaught JS exceptions, to diagnose a page that fails silently. To run JavaScript use browser_eval.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -607,10 +620,6 @@ BROWSER_TOOL_SCHEMAS = [
                     "type": "boolean",
                     "default": False,
                     "description": "If true, clear the message buffers after reading"
-                },
-                "expression": {
-                    "type": "string",
-                    "description": "JavaScript expression to evaluate in the page context. Runs in the browser like DevTools console — full access to DOM, window, document. Return values are serialized to JSON. Example: 'document.title' or 'document.querySelectorAll(\"a\").length'"
                 }
             },
             "required": []
@@ -719,7 +728,8 @@ def _post_redirect_block(nav_session_key: str, url: str, final_url: str, auto_lo
 def _snapshot_fields(snap_result: dict[str, Any]) -> dict[str, Any]:
     """``snapshot`` + ``element_count`` fields from a successful snapshot result; oversized
     snapshots truncate at line boundaries with the full tree stored for read_file paging."""
-    data = snap_result.get("data", {})
+    from tools.browser_tool_hermes import normalize_snapshot_data
+    data = normalize_snapshot_data(snap_result.get("data", {}) or {})
     snapshot_text = data.get("snapshot", "")
     refs = data.get("refs", {})
     threshold = get_browser_snapshot_threshold()
@@ -737,7 +747,9 @@ def _merge_fallback_warning(response: dict[str, Any], result: dict[str, Any]) ->
 def _attach_auto_snapshot(response: dict[str, Any], nav_session_key: str) -> None:
     """Add a compact snapshot to a navigate response so the model can act without browser_snapshot."""
     try:
-        snap_result = _session._run_browser_command(nav_session_key, "snapshot", ["-c"])
+        from tools.browser_tool_hermes import snapshot_flags
+        # hermes-mods: the navigate snapshot is also the baseline later observations diff against.
+        snap_result = _session._run_browser_command(nav_session_key, "snapshot", snapshot_flags(baseline=True))
         if snap_result.get("success"):
             response.update(_snapshot_fields(snap_result))
             _merge_fallback_warning(response, snap_result)
@@ -798,22 +810,36 @@ def browser_navigate(url: str, task_id: Optional[str] = None) -> str:
     # and blocked redirects must not retarget follow-up clicks to an irrelevant session.
     _last_active_session_key[effective_task_id] = nav_session_key
     _lp._copy_fallback_warning(response, result)
-    _add_navigate_warnings(response, title, session_info if is_first_nav else None)
+    _add_navigate_warnings(response, title, session_info if is_first_nav else None,
+                           cloud_backed=_cloud._get_cloud_provider() is not None and not features.get("persistent_profile"))
     _attach_auto_snapshot(response, nav_session_key)
     return _dumps(response)
 
 
-def _add_navigate_warnings(response: dict[str, Any], title: str, first_nav_session: Optional[dict[str, Any]]) -> None:
-    """Bot-detection hint from the page title; on first navigation, the session's stealth features."""
+def _add_navigate_warnings(response: dict[str, Any], title: str, first_nav_session: Optional[dict[str, Any]],
+                           cloud_backed: bool = True) -> None:
+    """Bot-detection hint from the page title; on first navigation, the session's stealth features.
+
+    hermes-mods: stealth / proxy advice only means something on a cloud provider. On a local
+    browser it was noise ("upgrade your Browserbase plan", stealth_features: ["cdp_override"])
+    that nudged the model toward raw CDP detours; it gets human-pace advice instead."""
     title_lower = title.lower()
     if any(pattern in title_lower for pattern in _BOT_DETECTION_TITLE_PATTERNS):
-        response["bot_detection_warning"] = (
-            f"Page title '{title}' suggests bot detection. The site may have blocked this request. "
-            "Options: 1) Try adding delays between actions, 2) Access different pages first, "
-            "3) Enable advanced stealth (BROWSERBASE_ADVANCED_STEALTH=true, requires Scale plan), "
-            "4) Some sites have very aggressive bot detection that may be unavoidable."
-        )
-    if first_nav_session is not None and "features" in first_nav_session:
+        if cloud_backed:
+            response["bot_detection_warning"] = (
+                f"Page title '{title}' suggests bot detection. The site may have blocked this request. "
+                "Options: 1) Try adding delays between actions, 2) Access different pages first, "
+                "3) Enable advanced stealth (BROWSERBASE_ADVANCED_STEALTH=true, requires Scale plan), "
+                "4) Some sites have very aggressive bot detection that may be unavoidable."
+            )
+        else:
+            response["bot_detection_warning"] = (
+                f"Page title '{title}' suggests a bot check or CAPTCHA. Do not retry in a loop: "
+                "wait, then try once more at a human pace. If a person must solve it, take a "
+                "browser_vision screenshot, send it to the user (MEDIA:<screenshot_path>) and ask "
+                "them to act - they may not be in front of this computer."
+            )
+    if cloud_backed and first_nav_session is not None and "features" in first_nav_session:
         features = first_nav_session["features"]
         if not features.get("proxies"):
             response["stealth_warning"] = (
@@ -824,14 +850,32 @@ def _add_navigate_warnings(response: dict[str, Any], title: str, first_nav_sessi
 
 
 def browser_snapshot(
-    full: bool = False, task_id: Optional[str] = None, user_task: Optional[str] = None
+    full: bool = False, task_id: Optional[str] = None, user_task: Optional[str] = None,
+    selector: Optional[str] = None, interactive_only: bool = False, depth: Optional[int] = None,
+    ref: Optional[str] = None,
 ) -> str:
     """Text snapshot of the page's accessibility tree (compact unless ``full``).
-    ``user_task`` is deprecated and unused (oversized snapshots always truncate-and-store)."""
+    ``user_task`` is deprecated and unused (oversized snapshots always truncate-and-store).
+
+    hermes-mods: ``selector`` (CSS or a ref; ``ref`` is an alias), ``interactive_only`` and
+    ``depth`` scope the tree. The default view also becomes the baseline post-action
+    observations diff against; a scoped view must not replace it, so it is taken plain."""
     if _is_camofox_mode():
         return _camofox("camofox_snapshot", full, task_id)
+    from tools.browser_tool_hermes import snapshot_flags
     effective_task_id = _last_session_key(task_id or "default")
-    result = _session._run_browser_command(effective_task_id, "snapshot", [] if full else ["-c"])
+    selector = (selector or ref or "").strip() or None
+    args = snapshot_flags(compact=False) if full else snapshot_flags(baseline=not (selector or interactive_only or depth))
+    if selector:
+        args += ["-s", _at_ref(selector) if re.fullmatch(r"@?e\d+", selector) else selector]
+    if interactive_only:
+        args.append("-i")
+    if depth:
+        try:
+            args += ["-d", str(max(1, int(depth)))]
+        except (TypeError, ValueError):
+            pass
+    result = _session._run_browser_command(effective_task_id, "snapshot", args)
     if not result.get("success"):
         return _failed_response(result, "Failed to get snapshot")
 
@@ -841,6 +885,15 @@ def browser_snapshot(
 
     response = {"success": True, **_snapshot_fields(result)}
     _lp._copy_fallback_warning(response, result)
+
+    # hermes-mods blank-tab steer: agent-browser activates newly opened tabs, so a spurious
+    # about:blank popup (login / 2FA flows) leaves the snapshot empty and strands the agent. When
+    # another tab still holds real content, say so; never forces a switch.
+    if response.get("element_count", 0) == 0 and (response.get("snapshot") or "").strip() in ("", "(empty page)"):
+        from tools.browser_tool_hermes import blank_tab_recovery_hint
+        hint = blank_tab_recovery_hint(effective_task_id)
+        if hint is not None:
+            response["tab_recovery"] = hint
 
     # Merge supervisor state (pending dialogs + frame tree) when a CDP supervisor is
     # attached. See website/docs/developer-guide/browser-supervisor.md.
@@ -962,7 +1015,22 @@ def browser_click(ref: str, task_id: Optional[str] = None) -> str:
     if _is_camofox_mode():
         return _camofox("camofox_click", ref, task_id)
     ref = _at_ref(ref)
-    return _guarded_action(task_id, "click", "click", [ref], {"clicked": ref}, f"Failed to click {ref}")
+    effective_task_id = _last_session_key(task_id or "default")
+    blocked = _blocked_private_page_action(effective_task_id, "click")
+    if blocked is not None:
+        return blocked
+    result = _session._run_browser_command(effective_task_id, "click", [ref])
+    ok: dict[str, Any] = {"clicked": ref}
+    # hermes-mods: agent-browser reports a JS dialog or a new tab the click opened.
+    data = result.get("data") if result.get("success") else None
+    if isinstance(data, dict) and data.get("dialogOpened"):
+        ok["dialog_opened"] = True
+        ok["next"] = ("A JavaScript dialog (alert/confirm/prompt) is now open and blocks the page: "
+                      "answer it with browser_dialog(action='accept', prompt_text=...) or "
+                      "browser_dialog(action='dismiss').")
+    if isinstance(data, dict) and data.get("newTab"):
+        ok["new_tab"] = True
+    return _tool_response(result, ok, f"Failed to click {ref}")
 
 
 def browser_type(ref: str, text: str, task_id: Optional[str] = None) -> str:
@@ -1436,7 +1504,8 @@ def _fallback_call(fn_name: str, arg_defaults: dict[str, Any], extra_kw: tuple =
 # use the per-action gate; get_images/console/vision keep the plain requirement checks.
 _BROWSER_TOOL_TABLE = (
     ("browser_navigate", "🌐", None, {"url": ""}),
-    ("browser_snapshot", "📸", None, {"full": False}, ("user_task",)),
+    ("browser_snapshot", "📸", None, {"full": False, "selector": None, "interactive_only": False, "depth": None,
+                                       "ref": None}, ("user_task",)),
     ("browser_click", "👆", None, {"ref": ""}),
     ("browser_type", "⌨️", None, {"ref": "", "text": ""}),
     ("browser_scroll", "📜", None, {"direction": "down"}),

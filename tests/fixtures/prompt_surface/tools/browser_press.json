@@ -1,5 +1,5 @@
 {
-  "description": "Press a keyboard key. Useful for submitting forms (Enter), navigating (Tab), or keyboard shortcuts. Requires browser_navigate to be called first.",
+  "description": "Press a keyboard key or chord on the focused element: Enter (submit), Tab, Escape, ArrowDown, Control+a... The result's `observation` shows what changed.",
   "name": "browser_press",
   "parameters": {
     "properties": {

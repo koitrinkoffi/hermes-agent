@@ -352,6 +352,11 @@ def redact_tool_args_for_display(tool_name: str, args: dict | None) -> dict | No
         return args
     if tool_name == "browser_type" and isinstance(args.get("text"), str):
         return {**args, "text": redact_sensitive_text(args["text"], force=True)}
+    if tool_name == "browser_fill_form" and isinstance(args.get("fields"), list):
+        # hermes-mods: form values are often credentials - show only their length.
+        return {**args, "fields": [
+            {**f, "value": f"<{len(f['value'])} chars>"} if isinstance(f, dict) and isinstance(f.get("value"), str) else f
+            for f in args["fields"]]}
     return args
 
 

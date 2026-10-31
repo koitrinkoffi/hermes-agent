@@ -28,7 +28,7 @@ IDEMPOTENT_TOOL_NAMES = frozenset({
 
 MUTATING_TOOL_NAMES = frozenset({
     "terminal", "execute_code", "write_file", "patch", "todo_list", "memory", "skill_manage",
-    "browser_click", "browser_type", "browser_press", "browser_scroll", "browser_navigate",
+    "browser_click", "browser_type", "browser_press", "browser_scroll", "browser_navigate", "browser_drag",
     "send_message", "cronjob_manage", "delegate_task", "process_manage",
 })
 

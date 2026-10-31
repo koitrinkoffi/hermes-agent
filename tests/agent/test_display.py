@@ -315,3 +315,13 @@ class TestBuildStatusPhrase:
             assert build_status_phrase("terminal", {"command": "ls"}) is None
         finally:
             set_friendly_tool_labels(True)
+
+
+def test_browser_fill_form_values_are_masked_for_display():
+    from agent.display import redact_tool_args_for_display
+
+    args = {"fields": [{"label": "Password", "value": "hunter2"}, {"ref": "@e3", "value": True}], "press_enter": True}
+    shown = redact_tool_args_for_display("browser_fill_form", args)
+    assert shown["fields"][0] == {"label": "Password", "value": "<7 chars>"}
+    assert shown["fields"][1] == {"ref": "@e3", "value": True}
+    assert args["fields"][0]["value"] == "hunter2"
