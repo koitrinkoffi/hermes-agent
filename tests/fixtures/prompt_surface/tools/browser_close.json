@@ -1,0 +1,9 @@
+{
+  "description": "Close the browser window once you are done with it: nothing else ever closes it. Do not close it while pages remain to read, or right after an unresolved error (the open window lets you or the user inspect it).",
+  "name": "browser_close",
+  "parameters": {
+    "properties": {},
+    "required": [],
+    "type": "object"
+  }
+}

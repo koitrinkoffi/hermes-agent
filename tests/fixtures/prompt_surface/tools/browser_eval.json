@@ -1,0 +1,20 @@
+{
+  "description": "Run a JavaScript expression in the active tab (inside the iframe selected with browser_frame, if any) and return its value. Best for pulling structured data out of the DOM in one call: a list of items as JSON, window.__NEXT_DATA__ / JSON-LD, element counts. Top-level await works. Do NOT use it to click, type, scroll or navigate (use browser_click / browser_type / browser_find / browser_navigate), to read plain page text (use browser_read), or to reach into iframes via contentDocument (use browser_frame).",
+  "name": "browser_eval",
+  "parameters": {
+    "properties": {
+      "expression": {
+        "description": "JavaScript expression to evaluate (e.g., \"document.querySelectorAll('.price').length\"). Async/await is supported.",
+        "type": "string"
+      },
+      "timeout": {
+        "description": "Seconds before giving up (default 10, max 60) - raise it for slow async work",
+        "type": "number"
+      }
+    },
+    "required": [
+      "expression"
+    ],
+    "type": "object"
+  }
+}

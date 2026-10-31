@@ -1,0 +1,56 @@
+{
+  "description": "Find ONE element without a ref, by what a person sees (role and name, visible text, label, placeholder...), and act on it in one call. With a ref: browser_click / browser_type; several fields: browser_fill_form. Examples: by='role', value='button', name='Sign in'; by='label', value='Email', action='fill', text='me@x.com'; by='text', value='Accept all'. The result includes what changed on the page.",
+  "name": "browser_find",
+  "parameters": {
+    "properties": {
+      "action": {
+        "description": "What to do with it (default click; 'text' returns its text)",
+        "enum": [
+          "click",
+          "fill",
+          "type",
+          "hover",
+          "focus",
+          "check",
+          "uncheck",
+          "text"
+        ],
+        "type": "string"
+      },
+      "by": {
+        "description": "How to locate the element",
+        "enum": [
+          "role",
+          "text",
+          "label",
+          "placeholder",
+          "alt",
+          "title",
+          "testid"
+        ],
+        "type": "string"
+      },
+      "exact": {
+        "description": "Require an exact (not substring) match",
+        "type": "boolean"
+      },
+      "name": {
+        "description": "With by='role': the accessible name to match (e.g. the button's text)",
+        "type": "string"
+      },
+      "text": {
+        "description": "Text for action fill/type",
+        "type": "string"
+      },
+      "value": {
+        "description": "The role (button, link, textbox, checkbox...), text, label, placeholder, alt, title or test id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "by",
+      "value"
+    ],
+    "type": "object"
+  }
+}

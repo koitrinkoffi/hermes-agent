@@ -1,0 +1,24 @@
+{
+  "description": "Click a link or button (ref) that downloads a file, or opens a PDF in the viewer, and save it locally. Returns path and size; default location is persistent.",
+  "name": "browser_download",
+  "parameters": {
+    "properties": {
+      "path": {
+        "description": "Optional destination file path. If omitted, Hermes chooses a persistent default path.",
+        "type": "string"
+      },
+      "ref": {
+        "description": "The element reference from the snapshot (e.g., '@e5', '@e12')",
+        "type": "string"
+      },
+      "timeout": {
+        "description": "Seconds to wait for the file (default 60, max 300)",
+        "type": "number"
+      }
+    },
+    "required": [
+      "ref"
+    ],
+    "type": "object"
+  }
+}

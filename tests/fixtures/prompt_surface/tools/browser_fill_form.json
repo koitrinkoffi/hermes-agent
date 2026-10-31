@@ -1,0 +1,55 @@
+{
+  "description": "Fill several fields in ONE call, then optionally submit. Each field by ref, CSS selector, label or placeholder; value is text, true/false for a checkbox, or the option of a <select>. Submit with submit_ref, submit_text or press_enter; nothing is submitted if a field fails. Returns what changed. One field with a known ref: browser_type.",
+  "name": "browser_fill_form",
+  "parameters": {
+    "properties": {
+      "fields": {
+        "description": "Fields to fill, in order",
+        "items": {
+          "properties": {
+            "label": {
+              "description": "Visible label of the field",
+              "type": "string"
+            },
+            "placeholder": {
+              "description": "Placeholder text of the field",
+              "type": "string"
+            },
+            "ref": {
+              "description": "Field ref from the snapshot (e.g. '@e6')",
+              "type": "string"
+            },
+            "selector": {
+              "description": "CSS selector of the field",
+              "type": "string"
+            },
+            "value": {
+              "description": "Text to enter, or true/false for a checkbox"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "press_enter": {
+        "description": "Press Enter after filling (submits most forms)",
+        "type": "boolean"
+      },
+      "submit_ref": {
+        "description": "Ref of the submit button to click after filling",
+        "type": "string"
+      },
+      "submit_text": {
+        "description": "Text of the submit button to click after filling",
+        "type": "string"
+      }
+    },
+    "required": [
+      "fields"
+    ],
+    "type": "object"
+  }
+}

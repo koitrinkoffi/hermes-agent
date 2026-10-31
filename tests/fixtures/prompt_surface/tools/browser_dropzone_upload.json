@@ -1,0 +1,25 @@
+{
+  "description": "Attach local file(s) to a drag-and-drop zone (Dropzone.js, 'drop files here') by CSS selector, when browser_upload finds no usable file input.",
+  "name": "browser_dropzone_upload",
+  "parameters": {
+    "properties": {
+      "path": {
+        "description": "Single local file path to upload",
+        "type": "string"
+      },
+      "paths": {
+        "description": "Multiple local file paths to upload",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "selector": {
+        "description": "CSS selector of the dropzone element (default '.dropzone')",
+        "type": "string"
+      }
+    },
+    "required": [],
+    "type": "object"
+  }
+}

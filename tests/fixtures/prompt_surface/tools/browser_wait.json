@@ -1,0 +1,51 @@
+{
+  "description": "Wait until the page is ready instead of retrying: until some text appears, the URL matches (glob like '**/dashboard'), an element appears (or disappears with hidden=true), a load state is reached, or a JavaScript condition is true. Give exactly one condition.",
+  "name": "browser_wait",
+  "parameters": {
+    "properties": {
+      "hidden": {
+        "description": "With ref/selector: wait until it disappears",
+        "type": "boolean"
+      },
+      "js": {
+        "description": "Wait until this JavaScript expression is truthy",
+        "type": "string"
+      },
+      "load": {
+        "description": "Wait for a page load state (networkidle only for pages that go quiet)",
+        "enum": [
+          "load",
+          "domcontentloaded",
+          "networkidle"
+        ],
+        "type": "string"
+      },
+      "ms": {
+        "description": "Just wait this many milliseconds (max 60000)",
+        "type": "integer"
+      },
+      "ref": {
+        "description": "Wait for this element ref",
+        "type": "string"
+      },
+      "selector": {
+        "description": "Wait for this CSS selector",
+        "type": "string"
+      },
+      "text": {
+        "description": "Wait until this text is visible",
+        "type": "string"
+      },
+      "timeout": {
+        "description": "Max seconds to wait (default 15, max 120)",
+        "type": "number"
+      },
+      "url": {
+        "description": "Wait until the URL matches this glob pattern",
+        "type": "string"
+      }
+    },
+    "required": [],
+    "type": "object"
+  }
+}

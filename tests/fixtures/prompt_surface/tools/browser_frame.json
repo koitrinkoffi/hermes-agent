@@ -1,0 +1,22 @@
+{
+  "description": "Work inside an iframe (embedded player, payment form, e-learning module, cross-origin widget): select it by its ref from browser_snapshot (the 'Iframe' node) or a CSS selector, then browser_snapshot / click / type / read / eval act inside it. main=true returns to the page. Use this instead of reaching into iframes with JavaScript (contentDocument is blocked for cross-origin frames).",
+  "name": "browser_frame",
+  "parameters": {
+    "properties": {
+      "main": {
+        "description": "Return to the top-level page",
+        "type": "boolean"
+      },
+      "ref": {
+        "description": "Ref of the iframe element in the snapshot (e.g. '@e7')",
+        "type": "string"
+      },
+      "selector": {
+        "description": "CSS selector of the iframe (alternative to ref)",
+        "type": "string"
+      }
+    },
+    "required": [],
+    "type": "object"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "description": "Read the open page as clean text (headings, paragraphs, lists, tables): the tool to READ a page you are driving, long ones included. A ref or CSS selector reads one element (a table, an article); `filter` keeps sections mentioning a word; outline=true gives the headings only. A URL you have not opened: web_extract. Refs to click or type: browser_snapshot.",
+  "name": "browser_read",
+  "parameters": {
+    "properties": {
+      "filter": {
+        "description": "Only keep page sections that mention this text",
+        "type": "string"
+      },
+      "frames": {
+        "description": "Return the text of EVERY iframe on the page (nested ones included), grouped per frame with its ref - one call instead of selecting frames one by one",
+        "type": "boolean"
+      },
+      "max_chars": {
+        "description": "Max characters returned (default 15000); the rest is saved to a file you can page with read_file",
+        "type": "integer"
+      },
+      "outline": {
+        "description": "Return only the heading outline of the page",
+        "type": "boolean"
+      },
+      "ref": {
+        "description": "Element ref from a snapshot (e.g. '@e12') to read only that element",
+        "type": "string"
+      },
+      "selector": {
+        "description": "CSS selector of the element to read (alternative to ref)",
+        "type": "string"
+      }
+    },
+    "required": [],
+    "type": "object"
+  }
+}

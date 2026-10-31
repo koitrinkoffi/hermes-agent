@@ -14,10 +14,25 @@ _HERMES_CORE_TOOLS = [
     "read_file", "write_file", "patch", "search_files",
     "vision_analyze", "image_generate",
     "skills_list", "skill_view", "skill_manage",
+    # Browser: the everyday-driving tools are pinned so none of them is deferred behind
+    # tool_search (hermes-mods): a deferred tab/upload/wheel tool the model cannot see makes it
+    # fall back to a weaker one (page scroll on a virtualised feed). browser_eval is pinned
+    # because deferring it on Telegram broke the skills whose strategy is one DOM read; its own
+    # description steers interaction to click/type. read/find/wait/frame/fill_form replace the
+    # eval workarounds measured on Flash-Next (42% of evals were iframe hacks). browser_dialog:
+    # a page blocked by a JS dialog must be answerable at once. browser_close: nothing else
+    # closes the detached window. get_images/console/cdp stay core (they define the static
+    # `browser` toolset subagents are granted against) and are deferred through
+    # tools.tool_search.defer; the fork's rarely needed tools (start, mouse, mouse_wheel, drag)
+    # are not core, so tool_search defers them while the registry keeps them in `browser`.
     "browser_navigate", "browser_snapshot", "browser_click",
     "browser_type", "browser_scroll", "browser_back",
-    "browser_press", "browser_get_images",
-    "browser_vision", "browser_console", "browser_cdp", "browser_dialog",
+    "browser_press", "browser_get_images", "browser_console", "browser_cdp",
+    "browser_vision", "browser_eval",
+    "browser_download", "browser_dropzone_upload", "browser_pdf",
+    "browser_tab", "browser_upload",
+    "browser_read", "browser_find", "browser_wait", "browser_frame", "browser_fill_form",
+    "browser_dialog", "browser_close",
     "browser_vault",  # rides with the browser; deferred by default (tools.tool_search.defer)
     "browser_exec",  # replaces the other browser tools when browser.backend is "browser-use"
     "text_to_speech",

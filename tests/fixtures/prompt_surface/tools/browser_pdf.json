@@ -1,0 +1,14 @@
+{
+  "description": "Save the current page as a PDF (listings, receipts, articles); returns the path (default: the persistent downloads folder).",
+  "name": "browser_pdf",
+  "parameters": {
+    "properties": {
+      "path": {
+        "description": "Optional destination .pdf file path. If omitted, Hermes chooses a persistent default path.",
+        "type": "string"
+      }
+    },
+    "required": [],
+    "type": "object"
+  }
+}

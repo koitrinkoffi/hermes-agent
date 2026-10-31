@@ -1,0 +1,35 @@
+{
+  "description": "Tabs: 'list' (index, id, title, url, active), 'switch' (every other browser tool acts on the active tab), 'new' (optionally at a URL; becomes active), 'close' (the active one by default). Links that open a tab switch to it automatically; 'list' if unsure which is active.",
+  "name": "browser_tab",
+  "parameters": {
+    "properties": {
+      "action": {
+        "description": "Tab action to perform",
+        "enum": [
+          "new",
+          "list",
+          "switch",
+          "close"
+        ],
+        "type": "string"
+      },
+      "index": {
+        "description": "1-based position of the tab as shown by action='list' (for switch or close)",
+        "minimum": 1,
+        "type": "integer"
+      },
+      "tab_id": {
+        "description": "Alternative to index: the tab's id from action='list' (e.g. 't2')",
+        "type": "string"
+      },
+      "url": {
+        "description": "Optional URL to open when creating a new tab",
+        "type": "string"
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "type": "object"
+  }
+}
