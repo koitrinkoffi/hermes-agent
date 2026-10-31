@@ -39,13 +39,16 @@ def test_delegate_task_absent_from_a_turn_is_reported_as_unavailable(monkeypatch
 
 @pytest.mark.parametrize("name, toolsets, expected", [
     ("clarify", ["file"], "not available in this execution context"),  # stripped: never "call it directly"
-    ("clarify", ["file", "clarify"], "Call it directly"),               # reachable: the door guidance holds
-    ("delegate_task", ["file", "delegation"], "Call it directly"),      # a worker turn that has it
+    # hermes-mods: a reachable eager tool sent through tool_call is dispatched, not refused
+    # (the args probe answers here; model_tools leaves agent-level tools to the agent loop).
+    ("clarify", ["file", "clarify"], "missing required argument(s)"),
+    ("delegate_task", ["file", "delegation"], "must be handled by the agent loop"),  # a worker turn that has it
 ])
 def test_core_tool_guidance_follows_the_session(monkeypatch, name, toolsets, expected):
     monkeypatch.setattr(runtime_session_store, "_worker_process", name == "delegate_task")
     message = _bridge(name, toolsets)
     assert expected in message and "managed worker" not in message, message
+    assert "Call it directly" not in message, message
 
 
 def test_a_deferred_tool_absent_from_the_session_is_not_sent_to_tool_search(monkeypatch):

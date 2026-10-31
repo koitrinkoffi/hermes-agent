@@ -483,7 +483,7 @@ class TestDisabledToolsetsPostureToolset:
 
 class TestBridgeDispatch:
     """handle_function_call routes tool_search/tool_describe inline, unwraps tool_call,
-    and refuses tool_call targets outside the session-scoped deferrable catalog."""
+    and refuses tool_call targets outside the session-scoped tool set (hermes-mods: eager included)."""
 
 
     def test_tool_call_bad_args_error(self):
@@ -495,13 +495,13 @@ class TestBridgeDispatch:
         import tools.tool_search as ts
         with patch("model_tools.get_tool_definitions", return_value=[]), \
              patch.object(ts, "resolve_underlying_call", return_value=("mcp_x", {"a": 1}, None)), \
-             patch.object(ts, "scoped_deferrable_names", return_value=frozenset()):
+             patch.object(ts, "scoped_callable_names", return_value=frozenset()):
             result = json.loads(handle_function_call("tool_call", {"name": "mcp_x"}))
         assert result.get("error")
 
         with patch("model_tools.get_tool_definitions", return_value=[]), \
              patch.object(ts, "resolve_underlying_call", return_value=("mcp_x", {"a": 1}, None)), \
-             patch.object(ts, "scoped_deferrable_names", return_value=frozenset({"mcp_x"})), \
+             patch.object(ts, "scoped_callable_names", return_value=frozenset({"mcp_x"})), \
              patch.object(ts, "validate_deferred_call_args", return_value=None), \
              patch("model_tools.registry.dispatch", return_value='{"ok": true}') as disp:
             out = handle_function_call("tool_call", {"name": "mcp_x"}, task_id="t")

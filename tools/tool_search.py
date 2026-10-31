@@ -550,6 +550,15 @@ def scoped_deferrable_names(tool_defs: list[dict[str, Any]]) -> frozenset[str]:
                      if n and is_deferrable_tool_name(n, defer_tools))
 
 
+def scoped_callable_names(tool_defs: list[dict[str, Any]]) -> frozenset[str]:
+    """hermes-mods: every non-bridge name in the *pre-assembly* ``tool_defs`` of the session
+    scope, eager and deferred alike — the universe ``tool_call`` may dispatch to. The bridge
+    gate and the executor unwrap use it so a visible tool sent through ``tool_call`` runs
+    instead of being refused, while a tool outside the session's scope is still rejected.
+    :func:`scoped_deferrable_names` stays for catalog purposes."""
+    return frozenset(n for n in _tool_def_names(tool_defs) if n and n not in BRIDGE_TOOL_NAMES)
+
+
 def out_of_scope_reason(name: str) -> Optional[str]:
     """Fail-fast reason for a registered session-gated GUI tool outside this session's
     scope (#120413). The generic scope block ("not available ... Use tool_search") sends
@@ -610,8 +619,14 @@ def resolve_underlying_call(args: dict[str, Any], session_tool_names: Optional[I
     unavailable = session_unavailable_error(name, session_tool_names)
     if unavailable:
         return None, {}, unavailable
-    if not is_deferrable_tool_name(name, load_config_readonly().effective_defer_tools):
+    if (not is_deferrable_tool_name(name, load_config_readonly().effective_defer_tools)
+            and _registry_entry(name) is None):
+        # Unknown name: point at tool_search / the full MCP name.
         return None, {}, not_deferrable_error(name, session_tool_names)
+    # hermes-mods: an eager (visible) registered tool reached through the bridge is dispatched
+    # instead of refused. Refusing it only cost the model a retry (27 wasted calls in 30 days:
+    # browser_tab, web_search, himalaya_*), since it then made the very same call directly.
+    # Session scope is still enforced by the callers (scoped_callable_names).
     return name, raw_args, None
 
 
@@ -641,6 +656,7 @@ __all__ = [
     "out_of_scope_reason",
     "resolve_underlying_call",
     "scope_block_reason",
+    "scoped_callable_names",
     "scoped_deferrable_names",
     "search_catalog",
     "should_activate",

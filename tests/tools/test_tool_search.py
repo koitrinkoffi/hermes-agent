@@ -488,15 +488,19 @@ class TestRegression_OpenClawCron84141:
     """
 
 
-    def test_unwrap_rejects_core_tool_attempt(self):
-        """Even if the model tries to invoke a core tool through tool_call,
-        we reject the call and tell the model to use it directly."""
+    def test_unwrap_resolves_core_tool_attempt(self):
+        """hermes-mods: a core (eager) tool sent through tool_call is resolved
+        for dispatch instead of refused; session scope is enforced by the
+        callers (see TestRegression_ToolsetScoping)."""
+        import tools.terminal_tool
         from tools.tool_search import resolve_underlying_call
-        _, _, err = resolve_underlying_call({
+        name, args, err = resolve_underlying_call({
             "name": "terminal",
             "arguments": {"command": "echo hi"},
         })
-        assert err is not None
+        assert err is None
+        assert name == "terminal"
+        assert args == {"command": "echo hi"}
 
 
 class TestRegression_ToolsetScoping:
@@ -568,6 +572,55 @@ class TestRegression_ToolsetScoping:
         assert "mcp_helper_op" in names
         # core tools are never deferrable
         assert "terminal" not in names
+
+    # hermes-mods: eager tools reached through the bridge.
+
+    def test_tool_call_dispatches_eager_tool_in_scope(self, tmp_path):
+        import model_tools
+
+        target = tmp_path / "note.txt"
+        target.write_text("bridge ok\n")
+        result = model_tools.handle_function_call(
+            function_name="tool_call",
+            function_args={"name": "read_file", "arguments": {"path": str(target)}},
+            enabled_toolsets=["file"],
+        )
+        assert "bridge ok" in result
+        assert "not available in this session" not in result
+
+    def test_tool_call_rejects_eager_tool_out_of_scope(self):
+        import model_tools
+
+        result = json.loads(model_tools.handle_function_call(
+            function_name="tool_call",
+            function_args={"name": "terminal", "arguments": {"command": "echo hi"}},
+            enabled_toolsets=["file"],
+        ))
+        assert "not available" in result["error"]
+
+    def test_tool_call_rejects_unknown_tool(self):
+        import model_tools
+
+        result = json.loads(model_tools.handle_function_call(
+            function_name="tool_call",
+            function_args={"name": "no_such_tool_xyz", "arguments": {}},
+            enabled_toolsets=["file"],
+        ))
+        assert "not a known tool" in result["error"]
+
+    def test_executor_scope_includes_eager_tools(self):
+        from types import SimpleNamespace
+        from agent.tool_executor import _tool_search_scoped_names
+
+        self._register("mcp_exec_scope_op", "mcp-exec-scope")
+        agent = SimpleNamespace(
+            enabled_toolsets=["file", "mcp-exec-scope"], disabled_toolsets=None,
+        )
+        names = _tool_search_scoped_names(agent)
+        assert "read_file" in names
+        assert "mcp_exec_scope_op" in names
+        assert "terminal" not in names
+        assert "tool_call" not in names
 
 
 # ---------------------------------------------------------------------------
