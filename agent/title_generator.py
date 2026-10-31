@@ -177,6 +177,22 @@ def _model_title_upgrade_enabled() -> bool:
         return True
 
 
+def _auto_title_blocking_seconds() -> float:
+    """hermes-mods: ``auxiliary.title_generation.blocking`` makes ``maybe_auto_title`` wait for the
+    started upgrade (up to ``blocking_timeout`` seconds, default 20) before the turn calls the main
+    model, so the title request and the main request never run at the same time even on two
+    different endpoints sharing one GPU. 0.0 = upstream fire-and-forget."""
+    try:
+        from utils import is_truthy_value
+        cfg = _title_config()
+        if not is_truthy_value(cfg.get("blocking"), default=False):
+            return 0.0
+        return max(1.0, float(cfg.get("blocking_timeout") or 20))
+    except Exception:
+        logger.debug("Failed to read title_generation.blocking", exc_info=True)
+        return 0.0
+
+
 def title_upgrade_must_wait_for_turn(main_runtime: Optional[dict]) -> bool:
     """True when the model title call would hit the SAME self-hosted endpoint as the turn's own request.
 
@@ -797,4 +813,9 @@ def maybe_auto_title(
         logger.debug("Auto-title upgrade deferred past the turn: shares the self-hosted endpoint with the main request")
         return upgrade
     start_title_upgrade(upgrade)
+    blocking_s = _auto_title_blocking_seconds()
+    if blocking_s > 0:
+        upgrade.join(blocking_s)
+        if upgrade.is_alive():
+            logger.info("Auto-title still running after %.0fs; continuing the turn", blocking_s)
     return upgrade

@@ -802,6 +802,10 @@ DEFAULT_CONFIG = {
             "extra_body": {},
             "reasoning_effort": "",
             "language": "",
+            # hermes-mods: true = wait for the model title (up to blocking_timeout s) before the
+            # turn's main request, so the two never run at once (agent/title_generator.py).
+            "blocking": False,
+            "blocking_timeout": 20,
         },
         "memory_query_rewrite": _aux(8, reasoning_effort=False),
         "tts_audio_tags": _aux(30),

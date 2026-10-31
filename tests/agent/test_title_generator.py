@@ -898,3 +898,38 @@ class TestModelSwitchMarkerNotTitleable:
         assert apply_instant_title(db, "sess-1", "南京市秦淮区 小时级天气预报") == (
             "南京市秦淮区 小时级天气预报"
         )
+
+
+class TestBlockingTitle:
+    """hermes-mods: auxiliary.title_generation.blocking joins the started title thread."""
+
+    @pytest.mark.parametrize("title_cfg, waits", [
+        ({}, False),
+        ({"blocking": False}, False),
+        ({"blocking": True, "blocking_timeout": 5}, True),
+    ])
+    def test_blocking_waits_for_the_title_before_the_turn(self, title_cfg, waits):
+        import threading
+        import time
+        from agent import title_generator as tg
+        db = MagicMock()
+        db.get_session_title.return_value = None
+        done = threading.Event()
+
+        def slow_title(*a, **k):
+            time.sleep(0.3)
+            done.set()
+
+        with patch.object(tg, "_title_config", return_value=title_cfg), \
+                patch.object(tg, "auto_title_session", side_effect=slow_title):
+            upgrade = maybe_auto_title(db, "sess-1", "hello", [{"role": "user", "content": "hello"}],
+                                       main_runtime={"provider": "openrouter"})
+            assert done.is_set() is waits
+            upgrade.join(5)
+
+    def test_blocking_timeout_bounds_the_wait(self):
+        from agent import title_generator as tg
+        with patch.object(tg, "_title_config", return_value={"blocking": "true", "blocking_timeout": 0}):
+            assert tg._auto_title_blocking_seconds() == 20.0
+        with patch.object(tg, "_title_config", return_value={"blocking": True, "blocking_timeout": 0.2}):
+            assert tg._auto_title_blocking_seconds() == 1.0
