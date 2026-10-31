@@ -42,6 +42,25 @@ def _dashboard_public_hosts() -> frozenset[str]:
     return frozenset({hostname.lower()}) if hostname else frozenset()
 
 
+def _dashboard_extra_allowed_hosts() -> frozenset[str]:
+    """Return the hostnames listed in ``dashboard.extra_allowed_hosts`` (hermes-mods).
+
+    Exact names a loopback-bound dashboard also answers to, for a trusted proxy
+    that terminates on this same loopback port (e.g. ``tailscale serve``). Unlike
+    ``dashboard.public_url`` they do not engage the auth gate. Unreadable config
+    fails closed as an empty set.
+    """
+    try:
+        from hermes_cli.config import load_config
+
+        raw = (load_config().get("dashboard") or {}).get("extra_allowed_hosts") or []
+    except Exception:
+        return frozenset()
+    if not isinstance(raw, (list, tuple, set)):
+        return frozenset()
+    return frozenset(str(h).strip().lower() for h in raw if h and str(h).strip())
+
+
 def _host_header_hostname(host_header: str) -> str:
     """Return a normalized hostname from a valid HTTP Host authority.
 
@@ -80,6 +99,7 @@ def _is_accepted_host(
     host_header: str,
     bound_host: str,
     trusted_public_hosts: frozenset[str] = frozenset(),
+    extra_allowed: frozenset[str] = frozenset(),
 ) -> bool:
     """True if the Host header targets the interface we bound to.
 
@@ -87,6 +107,8 @@ def _is_accepted_host(
     - Exact bound host (with or without port suffix)
     - Loopback aliases when bound to loopback
     - Exact operator-declared public hosts (with or without port suffix)
+    - Any host in ``extra_allowed`` (``dashboard.extra_allowed_hosts``, e.g. a
+      ``tailscale serve`` name) when bound to loopback
     - Any host when bound to 0.0.0.0 (explicit opt-in to non-loopback,
       no protection possible at this layer)
     """
@@ -99,7 +121,7 @@ def _is_accepted_host(
         return True
     bound_lc = bound_host.lower()
     if bound_lc in _LOOPBACK_HOST_VALUES:
-        return host_only in _LOOPBACK_HOST_VALUES
+        return host_only in _LOOPBACK_HOST_VALUES or host_only in extra_allowed
     return host_only == bound_lc
 
 
@@ -201,8 +223,9 @@ def ws_host_origin_reason(ws, state) -> Optional[str]:
     if not bound_host:
         return None
     trusted_public_hosts = getattr(state, "trusted_public_hosts", frozenset())
+    extra_allowed = getattr(state, "extra_allowed_hosts", frozenset())
     host_header = ws.headers.get("host", "")
-    if not _is_accepted_host(host_header, bound_host, trusted_public_hosts):
+    if not _is_accepted_host(host_header, bound_host, trusted_public_hosts, extra_allowed):
         return f"host_mismatch host={host_header or '?'} bound={bound_host}"
     origin = ws.headers.get("origin", "")
     if not origin:
@@ -213,6 +236,7 @@ def ws_host_origin_reason(ws, state) -> Optional[str]:
         parsed = None
     if parsed is not None and parsed.scheme not in {"http", "https"}:
         return None
-    if parsed is None or not parsed.netloc or not _is_accepted_host(parsed.netloc, bound_host, trusted_public_hosts):
+    if parsed is None or not parsed.netloc or not _is_accepted_host(
+            parsed.netloc, bound_host, trusted_public_hosts, extra_allowed):
         return f"origin_mismatch origin={origin} bound={bound_host}"
     return None

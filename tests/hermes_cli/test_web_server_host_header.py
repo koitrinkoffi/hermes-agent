@@ -240,3 +240,65 @@ class TestWebSocketHostOriginGuard:
                 pass
 
         assert exc.value.code == 4403
+
+
+class TestExtraAllowedHosts:
+    """hermes-mods: dashboard.extra_allowed_hosts (e.g. a `tailscale serve` name)."""
+
+    def test_extra_host_accepted_only_on_loopback_bind(self):
+        from hermes_cli.web_server import _is_accepted_host
+
+        extra = frozenset({"hermes.tailnet.ts.net"})
+        assert _is_accepted_host("hermes.tailnet.ts.net", "127.0.0.1", frozenset(), extra)
+        assert _is_accepted_host("hermes.tailnet.ts.net:443", "127.0.0.1", frozenset(), extra)
+        assert not _is_accepted_host("hermes.tailnet.ts.net.evil.test", "127.0.0.1", frozenset(), extra)
+        assert not _is_accepted_host("evil.example", "127.0.0.1", frozenset(), extra)
+        # A specific non-loopback bind still requires the exact bound name.
+        assert not _is_accepted_host("hermes.tailnet.ts.net", "my-server.corp.net", frozenset(), extra)
+
+    def test_extra_hosts_read_from_config_and_do_not_engage_gate(self, monkeypatch):
+        import hermes_cli.config as cfg
+        from hermes_cli.web_server_boundary import (
+            _dashboard_extra_allowed_hosts, public_hosts_engage_gate)
+
+        monkeypatch.setattr(cfg, "load_config", lambda: {
+            "dashboard": {"extra_allowed_hosts": [" Hermes.Tailnet.ts.net ", "", None]}})
+        hosts = _dashboard_extra_allowed_hosts()
+        assert hosts == frozenset({"hermes.tailnet.ts.net"})
+        assert not public_hosts_engage_gate(frozenset())
+
+    def test_extra_host_websocket_host_and_origin_are_accepted(self, monkeypatch):
+        from fastapi.testclient import TestClient
+
+        import hermes_cli.web_server as ws
+
+        monkeypatch.setattr(ws.app.state, "bound_host", "127.0.0.1", raising=False)
+        monkeypatch.setattr(ws.app.state, "trusted_public_hosts", frozenset(), raising=False)
+        monkeypatch.setattr(
+            ws.app.state, "extra_allowed_hosts", frozenset({"hermes.tailnet.ts.net"}), raising=False)
+        monkeypatch.setattr(ws.app.state, "auth_required", False, raising=False)
+        monkeypatch.setattr(ws, "_DASHBOARD_EMBEDDED_CHAT_ENABLED", True)
+
+        client = TestClient(ws.app)
+        url = f"/api/events?token={ws._SESSION_TOKEN}&channel=security-test"
+        with client.websocket_connect(
+            url,
+            headers={
+                "Host": "hermes.tailnet.ts.net",
+                "Origin": "https://hermes.tailnet.ts.net",
+            },
+        ):
+            pass
+
+    def test_extra_host_http_request_accepted(self, monkeypatch):
+        from fastapi.testclient import TestClient
+
+        import hermes_cli.web_server as ws
+
+        monkeypatch.setattr(ws.app.state, "bound_host", "127.0.0.1", raising=False)
+        monkeypatch.setattr(ws.app.state, "trusted_public_hosts", frozenset(), raising=False)
+        monkeypatch.setattr(
+            ws.app.state, "extra_allowed_hosts", frozenset({"hermes.tailnet.ts.net"}), raising=False)
+        client = TestClient(ws.app)
+        assert client.get("/api/status", headers={"Host": "hermes.tailnet.ts.net"}).status_code != 400
+        assert client.get("/api/status", headers={"Host": "evil.example"}).status_code == 400

@@ -343,6 +343,7 @@ def _require_token(request: Request) -> None:
 from hermes_cli.web_server_boundary import (  # re-exported: web_server.<name> stays the public seam
     _DESKTOP_ATTACHMENT_WS_MAX_BYTES,
     _LOOPBACK_HOST_VALUES,
+    _dashboard_extra_allowed_hosts,
     _dashboard_public_hosts,
     _desktop_loopback_auth_exempt,
     _host_header_hostname,
@@ -372,7 +373,8 @@ async def host_header_middleware(request: Request, call_next):
     # app.state.bound_host is set by start_server() at listen time.
     bound_host = getattr(app.state, "bound_host", None)
     if bound_host and not _is_accepted_host(
-        request.headers.get("host", ""), bound_host, getattr(app.state, "trusted_public_hosts", frozenset())
+        request.headers.get("host", ""), bound_host, getattr(app.state, "trusted_public_hosts", frozenset()),
+        getattr(app.state, "extra_allowed_hosts", frozenset()),
     ):
         return JSONResponse(
             status_code=400,
@@ -929,6 +931,9 @@ def _configure_auth_gate(
     # config. A non-loopback public hostname engages the gate even on a loopback
     # backend, else the SPA's local session token becomes remotely reachable.
     app.state.trusted_public_hosts = _dashboard_public_hosts()
+    # hermes-mods: dashboard.extra_allowed_hosts pass the Host/Origin check on a
+    # loopback bind without engaging the gate (a tailnet name, not a public one).
+    app.state.extra_allowed_hosts = _dashboard_extra_allowed_hosts()
     # auth_required drives middleware, SPA-token injection, WS auth, the
     # startup refusal, the gate-on banner and uvicorn proxy_headers.
     if _desktop_loopback_auth_exempt(host, ssh_session_token, ssh_owner_nonce):

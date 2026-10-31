@@ -1078,6 +1078,12 @@ DEFAULT_CONFIG = {
         # the OAuth path. Empty or malformed (no http(s):// + host, or quote/angle/whitespace chars)
         # = reconstruct from headers.
         "public_url": "",
+        # hermes-mods: extra Host-header values a 127.0.0.1-bound dashboard accepts on top of
+        # the loopback aliases, for a trusted proxy that terminates on this same loopback port
+        # (e.g. `tailscale serve`). Exact names only, each one you control end-to-end (a tailnet
+        # MagicDNS name, not a third-party domain); unlike public_url they do not engage the
+        # auth gate. Checked on HTTP and WebSocket Host/Origin.
+        "extra_allowed_hosts": [],
     },
 
     "privacy": {
