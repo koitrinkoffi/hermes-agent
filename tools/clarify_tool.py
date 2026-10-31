@@ -92,6 +92,17 @@ def _response_status(qid: str, answers: dict, multi: bool) -> tuple:
     return ("skipped" if qid in answers else "unanswered"), None
 
 
+# hermes-mods (Koitrin): the design-tree walk of Matt Pocock's grill-me skill
+# (github.com/mattpocock/skills, MIT), delivered with each answer: that is when the
+# model picks its next question, and where a small model reads it.
+DESIGN_TREE_NEXT = (
+    "Design tree: if this answer opens a branch, ask the next decision it unlocks "
+    "the same way (one question, your recommended answer first, facts looked up "
+    "yourself). When no decision is left open, restate the shared understanding "
+    "and wait for the user's confirmation before acting."
+)
+
+
 def _result(normalized: list[dict], reply: dict) -> str:
     """Result JSON from a callback reply ``{"answers": {qid: raw | None}, "outcome", "notice"?}``:
     every response carries ``status`` and ``user_response`` (null unless answered); ``outcome``
@@ -105,6 +116,8 @@ def _result(normalized: list[dict], reply: dict) -> str:
     result: dict[str, object] = {"responses": responses, "outcome": reply["outcome"]}
     if reply.get("notice"):
         result["notice"] = str(reply["notice"])
+    if reply["outcome"] == "submitted" and any(r["status"] == "answered" for r in responses):
+        result["next"] = DESIGN_TREE_NEXT
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -135,26 +148,28 @@ def check_clarify_requirements() -> bool:
 
 CLARIFY_SCHEMA = {
     "name": "clarify",
+    # hermes-mods: the design-tree walk of Matt Pocock's grill-me skill
+    # (github.com/mattpocock/skills, MIT), and a tighter text.
     "description": (
-        "Ask the user one or more questions when you need a decision, "
-        "clarification, or feedback before proceeding. Pass every question "
-        f"in `questions` (1-{MAX_QUESTIONS} entries) — a single question is a "
-        "one-entry array, and several INDEPENDENT questions belong in ONE "
-        "call (one form beats a chain of clarify calls; if one answer would "
-        "change another question, ask separately). Per question: "
-        f"single-select (up to {MAX_CHOICES} choices — put your recommended "
-        "option FIRST, the UI marks it '(Recommended)' and auto-appends an "
-        "'Other' free-text row), multi-select (multi_select=true), or "
-        "open-ended (omit choices). Options go ONLY in `choices`, never "
-        "enumerated inside the question text (choices render as pickable "
-        "rows; options written into the question are dead prose the user "
-        "can't click). Result: {responses: [...], outcome} in question order. "
-        "Each response has status answered, skipped or unanswered "
-        "(user_response is null unless answered); outcome is submitted, "
-        "cancelled, timed_out or undelivered, with a notice saying why "
-        "when the wait ended without a submit. Prefer deciding "
-        "low-stakes questions yourself; don't use this for dangerous-command "
-        "confirmation (the terminal tool handles that)."
+        "Ask the user when you need a decision or missing information; "
+        "decide low-stakes points yourself. For a plan, design or choice with "
+        "open decisions, interview the user until you reach a shared "
+        "understanding: walk down each branch of the design tree, resolving "
+        "dependencies between decisions one-by-one, one question per call, "
+        "each with your recommended answer. Facts are yours to look up before "
+        "asking; the decisions are the user's. Do not act on the plan until "
+        "the user confirms that shared understanding. Only questions no other "
+        f"answer could change go in one call (`questions`, up to {MAX_QUESTIONS}, "
+        "e.g. a date and a time). Each is single-choice (up to "
+        f"{MAX_CHOICES} `choices`, your recommendation FIRST: it is marked "
+        "Recommended and an 'Other' free-text row is added), multi-select "
+        "(multi_select=true) or free text (no choices). Options go only in "
+        "`choices`, never in the question text. Returns {responses: [...], "
+        "outcome} in question order: each response has status answered, "
+        "skipped or unanswered (user_response null unless answered); outcome "
+        "is submitted, cancelled, timed_out or undelivered, with a notice "
+        "saying why when the wait ended without a submit. "
+        "Not for confirming dangerous commands: terminal handles that."
     ),
     "parameters": {
         "type": "object",

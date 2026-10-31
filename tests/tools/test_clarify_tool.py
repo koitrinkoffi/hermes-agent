@@ -384,3 +384,21 @@ class TestRegistryBatchPassThrough:
         ))
         assert seen["questions"][0]["question"] == "Go?"
         assert result["responses"][0]["user_response"] == "yes"
+
+
+class TestDesignTreeNext:
+    """hermes-mods: an answered, submitted clarify carries the design-tree "next" note."""
+
+    def test_answered_submit_carries_next(self):
+        from tools.clarify_tool import DESIGN_TREE_NEXT
+        result = _ask(lambda q: _reply({"q0": "blue"}), [{"question": "Color?"}])
+        assert result["next"] == DESIGN_TREE_NEXT
+
+    def test_no_next_without_an_answer_or_on_timeout(self):
+        assert "next" not in _ask(lambda q: _reply({"q0": None}), [{"question": "Color?"}])
+        assert "next" not in _ask(lambda q: _reply({"q0": "x"}, outcome="timed_out"), [{"question": "Color?"}])
+        assert "next" not in _ask(lambda q: _reply({"q0": "x"}, outcome="cancelled"), [{"question": "Color?"}])
+
+    def test_schema_walks_the_design_tree(self):
+        desc = CLARIFY_SCHEMA["description"]
+        assert "design tree" in desc and "one question per call" in desc
