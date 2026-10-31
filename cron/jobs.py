@@ -1780,6 +1780,16 @@ def defer_job_for_gpu(
     return _with_job(job_id, apply, False)
 
 
+def _is_gpu_deferral_fire(job: dict[str, Any], next_run: str) -> bool:
+    """True for the exact instant ``defer_job_for_gpu`` re-armed (off the cron lattice on
+    purpose). The expression fingerprint keeps a later ``jobs.json`` schedule edit from
+    inheriting the exception, as in ``cron.unreachable_retry.is_retry_fire``."""
+    state = job.get(GPU_DEFERRAL_KEY)
+    return (
+        isinstance(state, dict) and state.get("at") == next_run
+        and state.get("expr") == (job.get("schedule") or {}).get("expr"))
+
+
 # Normalizers for create_job (all fields) / update_job (present fields). Invalid values raise BEFORE
 # storing.
 _CREATE_FIELD_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
@@ -3122,7 +3132,11 @@ def _reanchor_stale_cron(d: _DueJob) -> bool:
     if stale_class == STALE_CRON_EXPR_EDIT:
         from cron.quota_hold import is_recovery_fire
         from cron.unreachable_retry import is_retry_fire
-        if is_recovery_fire(d.job, d.next_run) or is_retry_fire(d.job, d.next_run):
+        # LOCAL MOD (cron/gpu_arbiter.py): a GPU deferral re-arms one minute out; without the
+        # exemption the guard read it as an edit and re-anchored to the next day WITHOUT firing,
+        # so every deferred fixed-time job lost its run (prospection-midi 2026-10-15).
+        if (is_recovery_fire(d.job, d.next_run) or is_retry_fire(d.job, d.next_run)
+                or _is_gpu_deferral_fire(d.job, d.next_run)):
             logger.info(
                 "cron.off_lattice_fire job='%s' id=%s expr=%r at=%s",
                 d.label, d.job.get("id"), d.schedule.get("expr"), d.next_run)

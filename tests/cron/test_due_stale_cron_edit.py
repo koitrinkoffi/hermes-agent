@@ -189,3 +189,52 @@ def test_stale_edit_without_manual_marker_still_reanchors(temp_home, monkeypatch
     after = get_job(jid)
     assert after["next_run_at"] != _SATURDAY_0700.isoformat()
     assert "manual_run_at" not in after
+
+
+# ── LOCAL MOD (cron/gpu_arbiter.py): a GPU deferral is not a jobs.json edit ──
+
+
+def _mark_gpu_deferred(jid: str, at: datetime, expr: str) -> None:
+    from cron.jobs import GPU_DEFERRAL_KEY, load_jobs, save_jobs
+
+    jobs = load_jobs()
+    for j in jobs:
+        if j["id"] == jid:
+            j[GPU_DEFERRAL_KEY] = {"at": at.isoformat(), "expr": expr}
+    save_jobs(jobs)
+
+
+def test_gpu_deferred_job_fires_instead_of_being_reanchored(temp_home, monkeypatch):
+    """prospection-midi 2026-10-15: deferred at 11:00, re-armed to 11:01:36,
+    then re-anchored to the next day without firing. The re-armed instant
+    must fire."""
+    from cron.jobs import get_due_jobs
+
+    rearmed = datetime.fromisoformat("2026-08-24T07:01:36+00:00")
+    monkeypatch.setattr("cron.jobs._hermes_now", lambda: rearmed + timedelta(seconds=20))
+    jid = _write_cron_job("0 7 * * 1-5", rearmed)
+    _mark_gpu_deferred(jid, rearmed, "0 7 * * 1-5")
+
+    assert jid in [j["id"] for j in get_due_jobs()]
+
+
+def test_a_schedule_edit_after_a_deferral_still_reanchors(temp_home, monkeypatch):
+    """The exemption is bound to the instant AND the expression it was planned
+    under: an edit of either is a jobs.json edit again."""
+    from cron.jobs import get_due_jobs
+
+    monkeypatch.setattr("cron.jobs._hermes_now", lambda: _SATURDAY_0700 + timedelta(seconds=30))
+    jid = _write_cron_job("0 7 * * 1-5", _SATURDAY_0700)
+    _mark_gpu_deferred(jid, _SATURDAY_0700, "0 7 * * *")  # planned under the old daily expr
+
+    assert jid not in [j["id"] for j in get_due_jobs()]
+
+
+def test_a_stale_deferral_marker_no_longer_shields_an_edit(temp_home, monkeypatch):
+    from cron.jobs import get_due_jobs
+
+    monkeypatch.setattr("cron.jobs._hermes_now", lambda: _SATURDAY_0700 + timedelta(seconds=30))
+    jid = _write_cron_job("0 7 * * 1-5", _SATURDAY_0700)
+    _mark_gpu_deferred(jid, _SATURDAY_0700 - timedelta(days=1), "0 7 * * 1-5")
+
+    assert jid not in [j["id"] for j in get_due_jobs()]

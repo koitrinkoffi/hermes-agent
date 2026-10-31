@@ -27,7 +27,7 @@ class _FakeConn:
         self._age = last_message_age
 
     def execute(self, sql, params=()):
-        if "MAX(timestamp)" in sql:
+        if "MAX(" in sql:
             value = None if self._age is None else time.time() - self._age
             return _Result([{"t": value}])
         if "COUNT(*)" in sql:
@@ -56,9 +56,10 @@ class _Result:
 
 
 @pytest.fixture
-def gate_env(monkeypatch):
+def gate_env(monkeypatch, tmp_path):
     """Drive the gate off an in-memory lease table with no backend probe."""
     state = {"leases": {}, "age": None, "busy": False}
+    monkeypatch.setattr(G, "_state_path", lambda: tmp_path / "arb.json")
 
     import contextlib
 
@@ -557,3 +558,69 @@ def test_wait_notice_names_the_job_and_the_queue(monkeypatch):
     assert "Scheduled after it: mailflow-watch." in agent.statuses[0]
     assert "Ctrl+C" not in "".join(agent.statuses)
     assert agent.statuses[-1].startswith("Starting your answer now")
+
+
+# ── 2026-10-15: crons chain without a dead gap, first come first served ───
+
+
+def _state_db(tmp_path, rows):
+    """A real state.db shape: (source, role, content, finish_reason, age_s)."""
+    import sqlite3
+
+    db = tmp_path / "state.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL)")
+    conn.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, "
+                 "content TEXT, tool_calls TEXT, timestamp REAL, finish_reason TEXT)")
+    now = time.time()
+    for i, (source, role, content, finish, age) in enumerate(rows):
+        conn.execute("INSERT OR IGNORE INTO sessions VALUES (?, ?)", (source, source))
+        conn.execute("INSERT INTO messages VALUES (?, ?, ?, ?, NULL, ?, ?)",
+                     (i, source, role, content, now - age, finish))
+    conn.commit()
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def test_quiet_period_ignores_cron_runs_and_mirrored_deliveries(tmp_path):
+    conn = _state_db(tmp_path, [
+        ("telegram", "user", "[Koitrin] salut", None, 3600),
+        ("telegram", "assistant", "Salut !", "stop", 3590),
+        ("cron", "assistant", "report", "stop", 30),           # a cron run
+        ("subagent", "assistant", "draft", "stop", 25),        # its subagent
+        ("telegram", "user", "[Cron delivery: x]\nreport", None, 20),  # cron mirror
+        ("telegram", "assistant", "☀️ Brief", None, 10),       # hermes send mirror
+    ])
+    age = G._seconds_since_last_session_activity(conn)
+    assert 3500 < age < 3700, "only Koitrin's own exchange counts"
+
+
+def test_quiet_period_still_counts_his_messages(tmp_path):
+    conn = _state_db(tmp_path, [("cron", "assistant", "r", "stop", 5),
+                                ("telegram", "user", "[Koitrin] go", None, 60)])
+    assert 50 < G._seconds_since_last_session_activity(conn) < 70
+
+
+def test_oldest_waiting_job_goes_first(gate_env):
+    G.record_deferral({"id": "old", "name": "prospection-midi"}, "busy")
+    time.sleep(0.01)
+    decision = G.cron_gate({"id": "new", "name": "mailflow-process"}, ON)
+    assert not decision.allowed and "prospection-midi" in decision.reason
+    assert G.cron_gate({"id": "old", "name": "prospection-midi"}, ON).allowed
+
+
+def test_a_job_that_stopped_retrying_does_not_hold_the_queue(gate_env, monkeypatch):
+    G.record_deferral({"id": "gone", "name": "paused-job"}, "busy")
+    real = time.time
+    monkeypatch.setattr(G.time, "time", lambda: real() + G._QUEUE_FRESH_SECONDS + 5)
+    assert G.cron_gate({"id": "new", "name": "x"}, ON).allowed
+
+
+def test_an_unclosed_old_episode_restarts(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "_state_path", lambda: tmp_path / "arb.json")
+    job = {"id": "j", "name": "j"}
+    G.record_deferral(job, "busy")
+    real = time.time
+    monkeypatch.setattr(G.time, "time", lambda: real() + G._EPISODE_STALE_SECONDS + 60)
+    count, waited, _ = G.record_deferral(job, "busy")
+    assert count == 1 and waited < 5
