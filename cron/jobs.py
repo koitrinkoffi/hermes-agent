@@ -1774,6 +1774,15 @@ def defer_job_for_gpu(
             job[GPU_DEFERRAL_KEY] = {
                 "at": retry_at, "expr": (job.get("schedule") or {}).get("expr")}
         job["fire_claim"] = None
+        # A one-shot also carries the run_claim the due scan stamped. Left behind it is "a run
+        # may be in flight": the scan skips the job while the claim is live (30 min by default),
+        # and by then the retry is past the one-shot grace, where a leftover claim is skipped
+        # forever, so a deferred one-shot never ran (test-brief-check 2026-10-15). Keep the
+        # outage marker, as clear_run_claim does.
+        if (job.get("schedule") or {}).get("kind") == "once" and job.get("run_claim") is not None:
+            run_claim = job.get("run_claim")
+            job["run_claim"] = (
+                {"outage": True} if isinstance(run_claim, dict) and run_claim.get("outage") else None)
         save_jobs(jobs)
         return True
 

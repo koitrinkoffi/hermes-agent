@@ -238,3 +238,32 @@ def test_a_stale_deferral_marker_no_longer_shields_an_edit(temp_home, monkeypatc
     _mark_gpu_deferred(jid, _SATURDAY_0700 - timedelta(days=1), "0 7 * * 1-5")
 
     assert jid not in [j["id"] for j in get_due_jobs()]
+
+
+def test_gpu_deferred_oneshot_is_not_wedged_by_its_run_claim(temp_home):
+    """test-brief-check 2026-10-15: a deferred one-shot kept its run_claim and
+    was never dispatched again."""
+    from datetime import timezone
+
+    from cron.jobs import create_job, defer_job_for_gpu, get_due_jobs, get_job, load_jobs, save_jobs
+
+    soon = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(microsecond=0).isoformat()
+    job = create_job(prompt="x", schedule=soon, name="once")
+    now = datetime.now(timezone.utc).isoformat()
+    jobs_ = load_jobs()
+    for j in jobs_:
+        if j["id"] == job["id"]:
+            j["run_claim"] = {"at": now, "by": "host:1"}
+            j["fire_claim"] = {"at": now, "by": "host:1"}
+    save_jobs(jobs_)
+
+    assert defer_job_for_gpu(job["id"], 1)
+    stored = get_job(job["id"])
+    assert stored["run_claim"] is None and stored["fire_claim"] is None
+    # Pretend the retry instant has come: the scan dispatches it.
+    jobs_ = load_jobs()
+    for j in jobs_:
+        if j["id"] == job["id"]:
+            j["next_run_at"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    save_jobs(jobs_)
+    assert job["id"] in [j["id"] for j in get_due_jobs()]
