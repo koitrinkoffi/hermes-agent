@@ -238,6 +238,38 @@ class TestTelegramApprovalCallback:
 
 
     @pytest.mark.asyncio
+    async def test_expired_tap_still_edits_when_answer_fails(self):
+        """hermes-mods: a tap after the approval timed out must edit the prompt
+        even when query.answer raises ("Query is too old")."""
+        adapter = _make_adapter()
+        adapter._approval_state[7] = "agent:main:telegram:group:12345:99"
+
+        query = AsyncMock()
+        query.data = "ea:once:7"
+        query.message = MagicMock()
+        query.message.chat_id = 12345
+        query.from_user = MagicMock()
+        query.from_user.first_name = "Koitrin"
+        query.from_user.id = "12345"
+        query.answer = AsyncMock(side_effect=Exception("Query is too old"))
+        query.edit_message_text = AsyncMock()
+
+        update = MagicMock()
+        update.callback_query = query
+        context = MagicMock()
+
+        with patch.dict(os.environ, {"TELEGRAM_ALLOWED_USERS": "*"}, clear=False):
+            with patch("tools.approval.resolve_gateway_approval", return_value=0):
+                await adapter._handle_callback_query(update, context)
+
+        query.answer.assert_awaited_once()
+        edit_kwargs = query.edit_message_text.call_args[1]
+        assert "Approval expired" in edit_kwargs["text"]
+        assert "nothing was done" in edit_kwargs["text"]
+        assert "Ask me again" in edit_kwargs["text"]
+        assert edit_kwargs.get("reply_markup") is None
+
+    @pytest.mark.asyncio
     async def test_approval_callback_escapes_dynamic_user_name(self):
         adapter = _make_adapter()
         adapter._approval_state[3] = "agent:main:telegram:group:12345:99"

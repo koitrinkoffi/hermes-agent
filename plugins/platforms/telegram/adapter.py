@@ -4780,7 +4780,12 @@ class TelegramAdapter(TelegramHeldInboundMixin, TelegramTopicRoutingMixin, BaseP
         else:
             label = t("platform.telegram.approval.expired")
             edit_text = t("platform.telegram.approval.expired_detail", label=label)
-        await query.answer(text=label[:_TOAST_LIMIT])
+        # hermes-mods: a late tap's callback query is often too old to answer ("Query is too
+        # old"); that must not skip the edit below, which is what tells the user the outcome.
+        try:
+            await query.answer(text=label[:_TOAST_LIMIT])
+        except Exception as exc:
+            logger.debug("Telegram approval callback answer failed: %s", exc)
         await self._edit_md_quiet(query, edit_text)
         # Typing was paused when the approval was sent; the text /approve and /deny paths resume it too.
         if count and cb["chat_id"] is not None:

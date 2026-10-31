@@ -1251,8 +1251,8 @@ platform:
       resolved_deny: "❌ Denied"
       resolved_generic: "Resolved"
       resolved_by_user: "{label} by {user}"
-      expired: "⌛ Approval expired"
-      expired_detail: "{label} — no command was waiting. It already timed out (and was denied) or was resolved elsewhere."
+      expired: "⌛ Approval expired: nothing was done. Ask me again."
+      expired_detail: "{label}"
     slash_confirm:
       approve_once: "✅ Approve Once"
       always_approve: "🔒 Always Approve"
