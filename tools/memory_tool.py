@@ -468,7 +468,28 @@ def _build_memory_schema_overrides() -> dict[str, Any]:
         description = description.replace(
             "TARGETS: 'user' = who the user is (name, role, preferences, style). 'memory' = your "
             "notes (environment, conventions, tool quirks, lessons).", replacement)
+    # hermes-mods: Koitrin decides when Hermes learns. memory.tool_learning_hints: false stops the
+    # description routing task-learned knowledge to skill_manage and presenting memory as a place
+    # for "lessons". Default true keeps the upstream text.
+    if not _memory_tool_learning_hints():
+        description = description.replace(
+            "Anything learned while doing a task (procedures, pitfalls, and the user's preferences and "
+            "corrections for that kind of work) belongs in the task's skill via skill_manage, "
+            "where it loads only when relevant; memory is injected into every turn and must "
+            "stay small.",
+            "Memory is injected into every turn and must stay small.",
+        ).replace("tool quirks, lessons)", "tool quirks)")
     return {"description": description, "parameters": parameters}
+
+
+def _memory_tool_learning_hints() -> bool:
+    """config.yaml ``memory.tool_learning_hints`` (default true = upstream); hermes-mods."""
+    try:
+        from hermes_cli.config import cfg_get, load_config_readonly
+        value = cfg_get(load_config_readonly(), "memory", "tool_learning_hints", default=True)
+    except Exception:
+        return True
+    return value if isinstance(value, bool) else True
 
 
 from tools.registry import registry, tool_error

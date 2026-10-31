@@ -208,6 +208,34 @@ def _protected_instruction_config() -> tuple[bool, list[str]]:
     return enabled, [str(p) for p in extra if p]
 
 
+# hermes-mods: security.protect_hermes_self_files. Hermes's own steering files change only with
+# Koitrin's approval, every time (Koitrin decides when Hermes learns).
+_HERMES_SELF_DIRS = ("memories", "skills", "prompts")
+
+
+def _protect_hermes_self_files() -> bool:
+    """config.yaml ``security.protect_hermes_self_files`` (default false)."""
+    try:
+        from hermes_cli.config import cfg_get, load_config_readonly
+        value = cfg_get(load_config_readonly(), "security", "protect_hermes_self_files", default=False)
+    except Exception:
+        return False
+    return value is True
+
+
+def _hermes_self_file_label(resolved: str, real_home: str) -> str | None:
+    """Label when ``resolved`` is one of Hermes's steering files under ``real_home``, else None."""
+    if resolved == os.path.join(real_home, "SOUL.md"):
+        return "SOUL.md"
+    for name in _HERMES_SELF_DIRS:
+        if resolved.startswith(os.path.join(real_home, name) + os.sep):
+            rel = os.path.relpath(resolved, real_home)
+            if rel.startswith(os.path.join("skills", ".hub") + os.sep):
+                return None  # internal skills-hub cache
+            return rel
+    return None
+
+
 def _protected_instruction_reason(filepath: str, task_id: str = "default",
                                   *, enabled: bool | None = None,
                                   extra_patterns: list[str] | None = None) -> str | None:
@@ -234,7 +262,14 @@ def _protected_instruction_reason(filepath: str, task_id: str = "default",
     # Must run before the ``.hermes`` component rule, which would match the home.
     # ``_hermes_exempt_homes`` also covers the ROOT when the active home is a named
     # profile, so ~/.hermes/<file> cannot read as project-local ``.hermes`` config.
-    for real_home in _hermes_exempt_homes():
+    exempt_homes = _hermes_exempt_homes()
+    # hermes-mods: with security.protect_hermes_self_files, SOUL.md, memories/, skills/ and
+    # prompts/ in the home are gated before the home exemption. Default false = upstream.
+    if exempt_homes and _protect_hermes_self_files():
+        for real_home in exempt_homes:
+            if label := _hermes_self_file_label(resolved, real_home):
+                return label
+    for real_home in exempt_homes:
         if resolved == real_home or resolved.startswith(real_home + os.sep):
             return None
 

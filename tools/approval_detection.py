@@ -1545,12 +1545,44 @@ def _is_shell_token_spliced_gateway_lifecycle(command: str) -> bool:
     return contains_gateway_lifecycle_command(command)
 
 
+# hermes-mods: security.protect_hermes_self_files. Terminal-side pair of the file_tools gate: a shell
+# write into Hermes's own steering files (SOUL.md, memories/, skills/ except the .hub cache, prompts/)
+# is flagged as dangerous. Only active when the config key is true; Koitrin decides when Hermes learns.
+_HERMES_SELF_TARGET = (
+    r'(?:~\/\.hermes/|'
+    r'(?:\$home|\$\{home\})/\.hermes/|'
+    r'(?:\$hermes_home|\$\{hermes_home\})/)'
+    r'(?:soul\.md\b|memories/|skills/(?!\.hub/)|prompts/)'
+)
+_HERMES_SELF_WRITE_PATTERNS = [
+    re.compile(p) for p in (
+        rf'(?:>>?|\btee\b(?:\s+-a)?)\s*["\']?{_HERMES_SELF_TARGET}',
+        rf'\bsed\s+(?:-[^\s]*i|--in-place)\b.*{_HERMES_SELF_TARGET}',
+        rf'\b(?:perl|ruby)\b.*(?:^|\s)-[^\s]*i\b.*{_HERMES_SELF_TARGET}',
+        rf'\b(?:cp|mv|install|ln)\b.*\s["\']?{_HERMES_SELF_TARGET}[^\s"\']*["\']?{_COMMAND_TAIL}',
+        rf'\brm\b.*\s["\']?{_HERMES_SELF_TARGET}',
+    )
+]
+_HERMES_SELF_WRITE_DESCRIPTION = "write to Hermes's own steering files (SOUL.md, memories, skills, prompts)"
+
+
+def _protect_hermes_self_files_enabled() -> bool:
+    """config.yaml ``security.protect_hermes_self_files`` (default false)."""
+    try:
+        from hermes_cli.config import cfg_get, load_config_readonly
+        value = cfg_get(load_config_readonly(), "security", "protect_hermes_self_files", default=False)
+    except Exception:
+        return False
+    return value is True
+
+
 def detect_dangerous_command(command: str) -> tuple:
     """Check dangerous patterns -> (is_dangerous, pattern_key, description)."""
     if _command_parser_limit_exceeded(command):
         return (True, _PARSER_LIMIT_DESCRIPTION, _PARSER_LIMIT_DESCRIPTION)
     if _is_verification_artifact_cleanup(command):
         return (False, None, None)
+    protect_self_files: bool | None = None
     for command_variant in _command_detection_variants(command):
         command_lower = _lower_preserving_flags(command_variant)
         masked_lower: str | None = None
@@ -1564,6 +1596,12 @@ def detect_dangerous_command(command: str) -> tuple:
                     return (True, description, description)
             elif pattern_re.search(command_lower):
                 return (True, description, description)
+        if protect_self_files is None:
+            protect_self_files = _protect_hermes_self_files_enabled()
+        if protect_self_files:
+            for pattern_re in _HERMES_SELF_WRITE_PATTERNS:
+                if pattern_re.search(command_lower):
+                    return (True, _HERMES_SELF_WRITE_DESCRIPTION, _HERMES_SELF_WRITE_DESCRIPTION)
     normalized = _normalize_command_for_detection(command)
     for description, _ in _execution_flag_findings(normalized):
         return (True, description, description)

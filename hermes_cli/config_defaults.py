@@ -1346,6 +1346,9 @@ DEFAULT_CONFIG = {
         "write_approval": False,
         "memory_char_limit": 2200,   # ~800 tokens at 2.75 chars/token
         "user_char_limit": 1375,     # ~500 tokens at 2.75 chars/token
+        # hermes-mods: false drops the memory-tool description lines that route task-learned
+        # knowledge to skill_manage and present memory as a place for lessons.
+        "tool_learning_hints": True,
         # Periodic built-in memory review; 0 when an external provider auto-extracts.
         "nudge_interval": 10,
         # One external provider: bundled (retaindb, byterover) or catalog-installed (honcho,
@@ -1796,6 +1799,10 @@ DEFAULT_CONFIG = {
     },
     "security": {  # Security: URL/private-network guards, redaction and approval presentation.
         "allow_private_urls": False,  # allow requests to private/internal IPs (OpenWrt, VPNs)
+        # hermes-mods: true sends write_file/patch into the home's SOUL.md, memories/, skills/
+        # (except .hub) and prompts/ through the always-ask protected-instruction approval, and
+        # flags shell writes to the same paths as dangerous.
+        "protect_hermes_self_files": False,
         # CIDR blocks a local TUN proxy answers DNS with (Mihomo/Clash fake-ip, Surge enhanced).
         # Answers inside these blocks are the proxy's sentinels, not internal hosts, so the guard
         # dials them instead of rejecting them as private. Empty = normal private-address verdict.
