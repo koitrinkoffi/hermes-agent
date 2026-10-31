@@ -2049,7 +2049,7 @@ DEFAULT_CONFIG = {
             "search_default_limit": 5,
             # Hard upper bound the model may request via `limit` (per query). Range 1..50.
             "max_search_limit": 25,
-            # Catalog listing embedded in the bridge description (name + first sentence ≤60 chars,
+            # Catalog listing embedded in the bridge description (name + first sentence ≤120 chars,
             # grouped by server/toolset). "auto" = include when it fits (falls back to names-only,
             # then bare tier-2 bridge); "on" = same rendering, explicit intent; "off" = always the
             # bare bridge.

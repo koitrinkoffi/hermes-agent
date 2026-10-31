@@ -212,7 +212,14 @@ def search_catalog(catalog: list[CatalogEntry], query: str, limit: int = 5, *,
 _SENTENCE_END_RE = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)[.!?](?=\s|$)")
 
 
-def _short_desc(description: str, max_chars: int = 60) -> str:
+# hermes-mods: 60 -> 120. The model picks a deferred tool from this line alone; at 60, 33 of 77
+# plugin tools were cut mid-sentence (« LinkedIn search over HTTP. », « Koitrin's freelance
+# prospecting CRM (Notion « CRM Freelance… »). 120 leaves 4 clipped for about 270 more tokens in
+# the cached tools array.
+_CATALOG_DESC_CHARS = 120
+
+
+def _short_desc(description: str, max_chars: int = _CATALOG_DESC_CHARS) -> str:
     """First sentence of a tool description, clipped to ``max_chars`` on a word boundary.
     ``e.g.``/``i.e.``/``etc.`` do not end a sentence; whitespace normalization and the regex
     search stay linear-time on hostile input."""
