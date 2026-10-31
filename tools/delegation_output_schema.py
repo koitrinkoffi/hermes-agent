@@ -31,6 +31,10 @@ def coerce_output_schema(raw: Any) -> tuple[Optional[dict[str, Any]], Optional[s
             return None, "output_schema must be a JSON Schema object."
     if not isinstance(raw, dict):
         return None, f"output_schema must be a JSON Schema object, got {type(raw).__name__}."
+    if not raw:
+        # Local mod (fork 2026-10): `{}` is a valid JSON Schema, so it used to force a JSON contract on the
+        # child, burn a retry and wrap a plain-text answer. Small models send it when they mean "no schema".
+        return None, None
     try:
         from jsonschema.validators import validator_for  # type: ignore[import-untyped]
         validator_for(raw).check_schema(raw)
