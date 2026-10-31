@@ -394,3 +394,58 @@ class TestCoerceToolArgsNested:
         args = {"todos": [_json.dumps({"id": "1", "content": "x", "status": "pending"})]}
         result = coerce_tool_args("todo_list", args)
         assert result["todos"][0] == {"id": "1", "content": "x", "status": "pending"}
+
+
+class TestCoerceToolArgsUnionWithoutType:
+    """hermes-mods: properties declared only through anyOf/oneOf."""
+
+    NOTIFY = {"anyOf": [{"type": "boolean"}, {"type": "array", "items": {"type": "string"}}]}
+
+    def _schema(self, prop):
+        return {"name": "t", "parameters": {"type": "object", "properties": {"p": prop}}}
+
+    def _coerce(self, prop, value):
+        with patch("tools.arg_coercion.registry.get_schema", return_value=self._schema(prop)):
+            return coerce_tool_args("t", {"p": value})["p"]
+
+    def test_boolean_branch_string_true(self):
+        assert self._coerce(self.NOTIFY, "True") is True
+        assert self._coerce(self.NOTIFY, "false") is False
+
+    def test_array_branch_json_string(self):
+        assert self._coerce(self.NOTIFY, '["ready"]') == ["ready"]
+
+    def test_unmatched_string_kept(self):
+        assert self._coerce(self.NOTIFY, "ready") == "ready"
+
+    def test_native_values_untouched(self):
+        assert self._coerce(self.NOTIFY, True) is True
+        assert self._coerce(self.NOTIFY, ["a"]) == ["a"]
+
+    def test_oneof_integer_before_number(self):
+        prop = {"oneOf": [{"type": "number"}, {"type": "integer"}]}
+        assert self._coerce(prop, "4") == 4 and isinstance(self._coerce(prop, "4"), int)
+        assert self._coerce(prop, "4.5") == 4.5
+
+    def test_string_branch_means_no_coercion(self):
+        prop = {"anyOf": [{"type": "string"}, {"type": "boolean"}]}
+        assert self._coerce(prop, "true") == "true"
+
+    def test_untyped_branch_means_no_coercion(self):
+        prop = {"anyOf": [{"const": "true"}, {"type": "boolean"}]}
+        assert self._coerce(prop, "true") == "true"
+
+    def test_nullable_union(self):
+        prop = {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+        assert self._coerce(prop, "null") is None
+        assert self._coerce(prop, "7") == 7
+
+    def test_array_branch_items_normalized(self):
+        prop = {"anyOf": [{"type": "boolean"}, {"type": "array", "items": {
+            "type": "object", "properties": {"x": {"type": "array"}}}}]}
+        assert self._coerce(prop, '[{"x": "[1]"}]') == [{"x": [1]}]
+
+    def test_real_terminal_notify(self):
+        model_tools.get_tool_definitions(enabled_toolsets=["terminal"], quiet_mode=True)
+        out = coerce_tool_args("terminal", {"command": "sleep 1", "background": "true", "notify": "True"})
+        assert out["notify"] is True and out["background"] is True

@@ -44,6 +44,18 @@ def coerce_tool_args(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         prop_schema = resolve_local_schema_ref(prop_schema, parameters)
         expected = prop_schema.get("type")
         is_container = isinstance(value, (list, tuple))
+        # hermes-mods: a property declared only through anyOf/oneOf (e.g. terminal ``notify``:
+        # boolean | array of strings) has no top-level ``type`` and was never coerced, so
+        # ``"True"`` reached the handler as a string. Derive candidate types from the branches.
+        union_branches = None
+        if not expected:
+            union_branches = _union_branch_schemas(prop_schema, parameters)
+            if union_branches:
+                # Containers only for text that looks like one, so a plain string does not
+                # log a JSON parse warning per branch.
+                head = value.lstrip()[:1] if isinstance(value, str) else ""
+                expected = [k for k in union_branches
+                            if k not in ("array", "object") or head == ("[" if k == "array" else "{")]
 
         # Bare non-list value for an array schema. Strings go through
         # _coerce_value first so a JSON-encoded array is parsed and a nullable
@@ -80,11 +92,51 @@ def coerce_tool_args(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         if coerced is not value:
             args[key] = coerced
             if isinstance(coerced, (list, tuple, dict)):
+                container_schema = prop_schema
+                if union_branches:
+                    kind = "object" if isinstance(coerced, dict) else "array"
+                    container_schema = union_branches.get(kind, prop_schema)
                 args[key] = _normalize_json_strings_for_schema(
-                    coerced, prop_schema, root_schema=parameters
+                    coerced, container_schema, root_schema=parameters
                 )
 
     return args
+
+
+# hermes-mods: order in which union branches are tried. ``"true"`` can only become a boolean and
+# ``"4"`` an integer before a number; JSON containers last, since they only match text that
+# parses to that container.
+_UNION_COERCION_ORDER = ("boolean", "integer", "number", "array", "object")
+
+
+def _union_branch_schemas(schema: dict, root_schema: Any = None) -> dict[str, dict]:
+    """Map each coercible JSON type a property's ``anyOf``/``oneOf`` allows to the branch schema
+    declaring it, in :data:`_UNION_COERCION_ORDER` (hermes-mods).
+
+    ``{}`` when a branch accepts strings (or is untyped, so might): a string value is then
+    possibly valid and must be left as the model sent it. A ``null`` branch is skipped here;
+    ``_coerce_value`` already maps "null" for nullable schemas.
+    """
+    found: dict[str, dict] = {}
+    for union_key in ("anyOf", "oneOf"):
+        branches = schema.get(union_key)
+        if not isinstance(branches, list):
+            continue
+        for branch in branches:
+            if not isinstance(branch, dict):
+                continue
+            branch = resolve_local_schema_ref(branch, root_schema or schema)
+            t = branch.get("type")
+            if not t:
+                # Untyped branch (const/enum/nested union): it may accept the string as is.
+                return {}
+            kinds = t if isinstance(t, list) else [t]
+            if "string" in kinds:
+                return {}
+            for kind in kinds:
+                if kind in _UNION_COERCION_ORDER:
+                    found.setdefault(kind, branch)
+    return {k: found[k] for k in _UNION_COERCION_ORDER if k in found}
 
 
 def _schema_accepts_kind(
