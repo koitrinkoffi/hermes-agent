@@ -230,6 +230,8 @@ def _build_child_agent(
     override_reasoning_effort: Any = None,
     profile_home: Optional[Path] = None,
     override_service_tier: Optional[str] = None,  # a route's checked speed tier (tools/delegate_tool_tuning.py)
+    # Local mod: the task's named type (tools/delegate_agent_types.py), or None.
+    agent_type_def: Optional[dict[str, Any]] = None,
 ):
     """Build (don't run) a child AIAgent on the main thread. override_* (from delegation config) replace parent
     inheritance so children can run on a different provider:model pair. ``profile_home`` builds (and later runs,
@@ -253,11 +255,20 @@ def _build_child_agent(
     # global. Only fallback policy follows the owner of a per-call route such
     # as auxiliary.review.
     delegation_cfg = _load_config()
+    # Local mod: an agent type may restrict the toolsets (whitelist, restrict-only through the generic
+    # intersection) or remove them all ('none'), and its body replaces the whole generic scaffold.
+    from tools import delegate_agent_types as _types
+    toolsets = _types.child_toolsets(agent_type_def, toolsets)
     child_toolsets, child_disabled_toolsets = _resolve_child_toolsets(parent_agent, toolsets, effective_role)
-    child_prompt = _build_child_system_prompt(
-        goal, context, workspace_path=_resolve_workspace_hint(parent_agent), role=effective_role,
-        max_spawn_depth=max_spawn, child_depth=child_depth,
-    )
+    if agent_type_def and agent_type_def.get("tools") == "none":
+        child_toolsets = []  # enabled_toolsets=[] means no tools at all (None would mean all)
+    if agent_type_def:
+        child_prompt = _types.child_system_prompt(agent_type_def, goal, context)
+    else:
+        child_prompt = _build_child_system_prompt(
+            goal, context, workspace_path=_resolve_workspace_hint(parent_agent), role=effective_role,
+            max_spawn_depth=max_spawn, child_depth=child_depth,
+        )
     parent_api_key = getattr(parent_agent, "api_key", None)
     if (not parent_api_key) and hasattr(parent_agent, "_client_kwargs"):
         parent_api_key = parent_agent._client_kwargs.get("api_key")
@@ -321,6 +332,10 @@ def _build_child_agent(
             effective_requested_provider=rt.get("requested_provider"),
         )
     child._print_fn = getattr(parent_agent, "_print_fn", None)
+    if agent_type_def:
+        # Local mod: typed children run on a bare system prompt; build_system_prompt_parts returns empty tiers
+        # when this flag is set, so the type body (the ephemeral system prompt) is all they get.
+        child._bare_prompt = True
     _apply_child_cache_ttl(child)
     if child_session_db is not None:
         child._owns_session_db = True  # released by the child's close(), never by the parent
@@ -450,6 +465,7 @@ def _build_children(
     task_list: list[dict[str, Any]], task_schemas: list[Optional[dict[str, Any]]], routes: list[Any], *,
     top_role: str, max_iterations: int, parent_agent,
     live_deleg_id: Optional[str], live_writers: list, task_images: Optional[list[Optional[list[str]]]] = None,
+    task_types: Optional[list[Optional[dict[str, Any]]]] = None,
 ) -> tuple[list[tuple], Optional[str]]:
     """Build every child on the main thread (construction is not thread-safe), each on its task's route;
     ``(children, None)`` or ``([], error)`` on an explicit-pin preflight failure."""
@@ -470,6 +486,7 @@ def _build_children(
                 toolsets=None,  # always inherit the parent's toolsets
                 model=route.creds["model"], max_iterations=max_iterations, task_count=len(task_list),
                 parent_agent=parent_agent, role=_normalize_role(t.get("role") or top_role), **_route_overrides(route),
+                agent_type_def=task_types[i] if task_types and i < len(task_types) else None,
             )
         except ValueError as exc:
             # An owner refusal can land mid-batch: the siblings built so far hold reservations.
@@ -553,7 +570,7 @@ def delegate_task(
     max_iterations: Optional[int] = None, role: Optional[str] = None, background: Optional[bool] = None,
     output_schema: Optional[dict[str, Any]] = None, images: Optional[list[str]] = None, action: Optional[str] = None,
     subagent_id: Optional[str] = None, message: Optional[str] = None, parent_agent=None,
-    credentials_cfg: Optional[dict[str, Any]] = None,
+    credentials_cfg: Optional[dict[str, Any]] = None, agent_type: Optional[str] = None,
 ) -> str:
     """Spawn child agents (single ``goal`` or ``tasks=[...]`` batch) or control running ones. ``action``
     list/steer/stop run synchronously and bypass the pause gate, depth limit and async dispatch. ``role`` is legacy
@@ -604,12 +621,37 @@ def delegate_task(
         task_schemas, err = _coerce_task_schemas(task_list, output_schema)
     if not err:
         task_images, err = _coerce_task_images(task_list, images)
+    # Local mod: named agent types (tools/delegate_agent_types.py). Unknown names and unreadable guide files or
+    # threads refuse the call before any child exists; a type with sync=true runs in the foreground even where
+    # top-level delegations default to the background, so the parent gets the text in the same turn.
+    from tools import delegate_agent_types as _types
+    task_types: list = []
+    if not err:
+        task_types, err = _types.resolve_task_types(task_list, agent_type)
+    if not err and any(task_types):
+        task_list, err = _types.compose_task_contexts(task_list, task_types)
+        if not err and any(t and t.get("sync") for t in task_types):
+            background = False
     if not err:
         # One route per task from the active delegation provider (delegation.backend), or from credentials_cfg
         # (internal callers only, e.g. /review → auxiliary.review: a per-call routing owner shaped like the
         # delegation section, kept together with its fallback policy through child construction). Explicit-pin
         # preflight failures (e.g. pinned delegation.command missing from PATH) refuse the spawn loudly (#80450).
-        routes, err = _routes_for(task_list, cfg, credentials_cfg, parent_agent)
+        # Local mod: agent_type is core's (named types), not a delegation-backend parameter: the backend never
+        # sees it, so a typed task is not refused as an undeclared parameter.
+        routes, err = _routes_for([{k: v for k, v in t.items() if k != "agent_type"} for t in task_list],
+                                  cfg, credentials_cfg, parent_agent)
+    if not err and any(task_types) and credentials_cfg is None:
+        # Local mod: a type's model pins its tasks' route (fallback: inherit → the session model as fallback).
+        from tools.delegate_tool_routes import route_for_config
+        for i, type_def in enumerate(task_types):
+            type_cfg = _types.route_config(type_def, parent_agent) if type_def else None
+            if type_cfg and not routes[i].error:
+                try:
+                    routes[i] = route_for_config(type_cfg, parent_agent)
+                except ValueError as exc:
+                    err = f"agent_type {type_def['name']!r}: model {type_def['model']!r}: {exc}"
+                    break
     if err:
         return tool_error(err)
     # Fail closed per task: a task its backend cannot route is refused alone (its entry carries the error); the call
@@ -652,7 +694,7 @@ def delegate_task(
 
     children, err = _build_children(
         task_list, task_schemas, routes, top_role=top_role, max_iterations=default_max_iter, parent_agent=parent_agent,
-        live_deleg_id=live_deleg_id, live_writers=live_writers, task_images=task_images,
+        live_deleg_id=live_deleg_id, live_writers=live_writers, task_images=task_images, task_types=task_types,
     )
     if err:
         return tool_error(err)
@@ -661,7 +703,11 @@ def delegate_task(
         live_deleg_id, live_writers, live_paths, *origin, overall_start,
         live_home=_live_home, refused=refused,
     )
-    return _run_batch(batch, background)
+    result = _run_batch(batch, background)
+    if not background and any(task_types):
+        # Local mod: what the writer types produced, for the approvals plugin's writer lock.
+        _types.record_from_tool_result(result, task_list, task_types)
+    return result
 
 
 # ── OpenAI function-calling schema ──────────────────────────────────────────
@@ -757,6 +803,17 @@ def _build_dynamic_schema_overrides() -> dict:
 
     # The active delegation provider's per-task parameters and guidance (delegation.backend; none for the
     # built-in default). Built from config with the rest of the definition, never per turn.
+    # Local mod: the agent_type enum lists the types defined in ~/.hermes/agents (dropped when none exist).
+    from tools.delegate_agent_types import schema_property
+    tasks = overrides_params["properties"]["tasks"]
+    _items_props = dict(tasks["items"]["properties"])
+    _type_prop = schema_property()
+    if _type_prop.get("enum"):
+        _items_props["agent_type"] = _type_prop
+    else:
+        _items_props.pop("agent_type", None)
+    tasks["items"] = {**tasks["items"], "properties": _items_props}
+
     from tools.delegate_tool_routes import schema_extension
     extra_params, addendum = schema_extension(_load_config())
     if extra_params:
@@ -825,6 +882,11 @@ DELEGATE_TASK_SCHEMA = {
                             "together in ONE message; ungrouped tasks return individually as each finishes. This does not "
                             "order execution; if B needs A's output, dispatch B after A returns.",
                         ),
+                        # Local mod: named subagent types; the enum is filled at get_definitions() time.
+                        "agent_type": _p(
+                            "string",
+                            "Named subagent type (~/.hermes/agents/<name>.md). Omit for a generic subagent.",
+                        ),
                     },
                     "required": ["goal"],
                 },
@@ -883,7 +945,7 @@ registry.register(
         max_iterations=args.get("max_iterations"), role=args.get("role"),
         background=_model_background_value(args, kw.get("parent_agent")), output_schema=args.get("output_schema"),
         images=args.get("images"), action=args.get("action"), subagent_id=args.get("subagent_id"), message=args.get("message"),
-        parent_agent=kw.get("parent_agent"),
+        parent_agent=kw.get("parent_agent"), agent_type=args.get("agent_type"),
     ),
     check_fn=check_delegate_requirements,
     emoji="🔀",
