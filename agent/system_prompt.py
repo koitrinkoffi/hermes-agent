@@ -589,6 +589,21 @@ def _identity_parts(agent: Any, ctx_len: Optional[int]) -> tuple[list[str], bool
     return ([_soul_content], True) if _soul_content else ([DEFAULT_AGENT_IDENTITY], False)
 
 
+def _atlas_index_parts(agent: Any, soul_loaded: bool) -> list[str]:
+    """hermes-mods: the Atlas index right after SOUL.md (agent/atlas_index.py), so it reaches
+    exactly the agents that carry Koitrin's identity (gateway, CLI, cron) and never the
+    subagents, which work from their brief. Read errors never block a prompt."""
+    if not soul_loaded or not getattr(agent, "_atlas_index", False):
+        return []
+    try:
+        from agent.atlas_index import render as _render_atlas_index
+        text = _render_atlas_index(agent._atlas_path)
+    except Exception as e:
+        logger.debug("Atlas index skipped: %s", e)
+        return []
+    return [text] if text else []
+
+
 def _guidance_parts(agent: Any) -> list[str]:
     """Universal + tool-aware + model-gated guidance blocks, each gated by its config.yaml key."""
     parts: list[str] = []
@@ -783,6 +798,7 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
         return {"stable": "", "context": "", "volatile": ""}
     # ── Stable tier ────────────────────────────────────────────────
     stable_parts, _soul_loaded = _identity_parts(agent, _ctx_len)
+    stable_parts.extend(_atlas_index_parts(agent, _soul_loaded))
     # The skill_view() pointer dangles without skill tools OR without the
     # hermes-agent skill installed, so the variant is chosen after the skills
     # index is built; this slot holds its position.

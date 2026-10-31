@@ -1383,6 +1383,17 @@ def _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=None):
     inject_memory_provider_tools(agent)
 
 
+def _apply_atlas_config(agent, _agent_cfg):
+    """hermes-mods: ``atlas.*`` (agent/atlas_index.py): the index after SOUL.md and, with
+    ``every_turn``, again at the end of each turn; ``path`` is where the folder lives."""
+    _atlas_cfg = _agent_cfg.get("atlas", {}) if isinstance(_agent_cfg, dict) else {}
+    if not isinstance(_atlas_cfg, dict):
+        _atlas_cfg = {}
+    agent._atlas_index = bool(_atlas_cfg.get("index", True))
+    agent._atlas_path = str(_atlas_cfg.get("path") or "~/atlas")
+    agent._atlas_every_turn = bool(_atlas_cfg.get("every_turn", True))
+
+
 def _apply_agent_section(agent, _agent_cfg):
     # Skills config: nudge interval for skill creation reminders
     agent._skill_nudge_interval = 10
@@ -2375,6 +2386,7 @@ def init_agent(
     _apply_display_config(agent, _agent_cfg, platform)
     _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=memory_manager)
     _apply_agent_section(agent, _agent_cfg)
+    _apply_atlas_config(agent, _agent_cfg)
     cs = _parse_compression_config(agent, _agent_cfg)
     _config_context_length, _custom_providers, _effective_context_length, _model_cfg = _resolve_context_length(
         agent, _agent_cfg, base_url

@@ -1336,6 +1336,16 @@ DEFAULT_CONFIG = {
             "info_log_min_delta_mb": 0.0,
         },
     },
+    # hermes-mods: Atlas, Koitrin's folder of facts. ``index`` puts one line per note (path,
+    # description, ## headings) right after SOUL.md, rebuilt with the system prompt; ``every_turn``
+    # repeats it at the end of each turn (ephemeral, ~1k tokens), since in a long conversation the
+    # copy after SOUL.md is too far up; ``path`` is where the folder lives (agent/atlas_index.py).
+    "atlas": {
+        "index": True,
+        "every_turn": True,
+        "path": "~/atlas",
+    },
+
     "memory": {  # Persistent memory — bounded curated memory injected into the system prompt
         "memory_enabled": True,
         "user_profile_enabled": True,

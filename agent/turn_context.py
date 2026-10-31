@@ -755,6 +755,26 @@ def _hydrate_from_history(agent: Any, conversation_history: Optional[list[Any]])
                 agent._turns_since_memory = prior_user_turns % agent._memory_nudge_interval
 
 
+def _append_atlas_index(agent: Any, plugin_user_context: str) -> str:
+    """hermes-mods: the Atlas index again at the end, on every turn (``atlas.every_turn``).
+
+    In a long conversation the copy after SOUL.md sits far up and Hermes trusts the history
+    instead (measured 2026-10-17: Atlas opened 6/6 with this, 0/5 without). Ephemeral like plugin
+    context; same agents as the SOUL copy (never subagents)."""
+    if not getattr(agent, "_atlas_every_turn", False) or not (
+            getattr(agent, "load_soul_identity", False) or not getattr(agent, "skip_context_files", True)):
+        return plugin_user_context
+    try:
+        from agent.atlas_index import render as _render_atlas_index
+        atlas_text = _render_atlas_index(agent._atlas_path)
+    except Exception as exc:
+        logger.debug("Atlas index (every turn) skipped: %s", exc)
+        return plugin_user_context
+    if not atlas_text:
+        return plugin_user_context
+    return plugin_user_context + "\n\n" + atlas_text if plugin_user_context else atlas_text
+
+
 def _tick_memory_nudge(agent: Any) -> bool:
     """Advance the turn-based memory nudge counter; ``True`` when the review should fire."""
     if (agent._memory_nudge_interval > 0
@@ -1184,6 +1204,7 @@ def build_turn_context(
     # Every turn, not only on a prompt restore: a long-lived agent (CLI, TUI, Desktop) keeps its
     # prompt in memory for the whole conversation and would never re-check its skills index.
     stage_skills_index_note(agent, active_system_prompt, messages)
+    plugin_user_context = _append_atlas_index(agent, plugin_user_context)
     plugin_user_context = _merge_gateway_notes(
         agent, messages, current_turn_user_idx, plugin_user_context
     )
