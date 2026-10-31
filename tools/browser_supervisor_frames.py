@@ -125,6 +125,10 @@ class FrameTrackingMixin:
         sid = params.get("sessionId")
         if not sid:
             return
+        eval_sessions = getattr(self, "_eval_sessions", {})  # hermes-mods: per-tab eval sessions die with their tab
+        for tid, esid in list(eval_sessions.items()):
+            if esid == sid:
+                eval_sessions.pop(tid, None)
         with self._state_lock:
             self._frames.update({fid: replace(f, cdp_session_id=None) for fid, f in self._frames.items()
                                  if f.cdp_session_id == sid})

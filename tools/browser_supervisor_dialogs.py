@@ -156,7 +156,15 @@ class DialogSupervisionMixin:
         """Install the dialog-bridge init script + Fetch interceptor on a session. Idempotent at
         the CDP level (Chromium de-dupes identical add-script calls; Fetch.enable replaces prior
         patterns); the final Runtime.evaluate injects into the already-loaded document so
-        existing pages pick up the override on reconnect."""
+        existing pages pick up the override on reconnect.
+
+        hermes-mods: skipped for a loopback endpoint (the managed local browser). There the
+        native ``Page.javascriptDialogOpening`` path works, and the bridge's synchronous XHR
+        froze the renderer inside the click handler, so the click itself hung until its
+        30 s timeout."""
+        from agent.proxy_bypass import is_loopback_host, split_host_port
+        if is_loopback_host(split_host_port(getattr(self, "cdp_url", "") or "")[0]):
+            return
         sid = (session_id or "")[:16]
         steps = (
             ("Page.addScriptToEvaluateOnNewDocument", {"source": _DIALOG_BRIDGE_SCRIPT, "runImmediately": True},

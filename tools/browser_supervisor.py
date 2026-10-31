@@ -127,6 +127,10 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
         self._pending_calls: dict[int, asyncio.Future] = {}
         self._ws: Optional[ClientConnection] = None
         self._page_session_id: Optional[str] = None
+        self._page_target_id: Optional[str] = None
+        # Sessions attached on demand to OTHER tabs so evaluate_runtime can run in the tab
+        # agent-browser acts on (target_id -> session_id; hermes-mods).
+        self._eval_sessions: dict[str, str] = {}
         # Dialog auto-dismiss watchdog handles (per dialog id) + id generator.
         self._dialog_watchdogs: dict[str, asyncio.TimerHandle] = {}
         self._dialog_seq = 0
@@ -210,12 +214,34 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
             return _err(e)
         return {"ok": True, "dialog": dialog.to_dict()}
 
+    def page_target_ids(self, timeout: float = 3.0) -> list[str]:
+        """CDP targetIds of every open tab (``type == "page"``), over the live WS (hermes-mods).
+        One round trip, no subprocess: lets callers skip the agent-browser active-tab lookup
+        when only one tab exists."""
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            return []
+        try:
+            resp = _schedule(self._cdp("Target.getTargets", timeout=timeout), loop, timeout=timeout + 1)
+        except Exception:
+            return []
+        infos = (resp or {}).get("result", {}).get("targetInfos", [])
+        return [t.get("targetId") for t in infos if t.get("type") == "page" and t.get("targetId")]
+
     def evaluate_runtime(self, expression: str, *, return_by_value: bool = True,
-                         await_promise: bool = True, timeout: float = 10.0) -> dict[str, Any]:
+                         await_promise: bool = True, timeout: float = 10.0,
+                         target_id: Optional[str] = None, repl_mode: bool = True) -> dict[str, Any]:
         """Evaluate ``expression`` in the page's Runtime context over the live WS.
         Returns ``{"ok": True, "result", "result_type"}`` or ``{"ok": False, "error"}``.
         ``return_by_value=True`` JSON-serializes the result (DevTools-console
-        semantics); non-serializable objects come back as a description string."""
+        semantics); non-serializable objects come back as a description string.
+
+        hermes-mods: ``target_id`` selects the tab. The supervisor's own page session is
+        bound to the tab that existed when it attached; without it, an eval after a tab
+        switch silently read the FIRST tab while click/snapshot acted on the active one.
+        Other tabs get a flattened session attached on first use and cached.
+        ``repl_mode`` (CDP ``replMode``) allows top-level ``await`` and re-declaring
+        ``let``/``const`` across calls, like the DevTools console."""
         loop = self._loop
         if loop is None or not loop.is_running():
             return _fail("supervisor loop is not running")
@@ -226,12 +252,36 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
         if not session_id:
             return _fail("supervisor has no attached page session")
 
+        async def _session_for_target() -> str:
+            if not target_id or target_id == self._page_target_id:
+                return session_id
+            cached = self._eval_sessions.get(target_id)
+            if cached:
+                return cached
+            attach = await self._cdp("Target.attachToTarget", {"targetId": target_id, "flatten": True}, timeout=5.0)
+            new_sid = attach["result"]["sessionId"]
+            self._eval_sessions[target_id] = new_sid
+            return new_sid
+
+        async def _eval(params: dict[str, Any]) -> dict[str, Any]:
+            sid = await _session_for_target()
+            try:
+                return await self._cdp("Runtime.evaluate", params, session_id=sid, timeout=timeout)
+            except Exception as exc:
+                # A cached session dies with its tab (closed, crashed, replaced): re-attach once.
+                if sid != session_id and target_id in self._eval_sessions and "session" in str(exc).lower():
+                    self._eval_sessions.pop(target_id, None)
+                    sid = await _session_for_target()
+                    return await self._cdp("Runtime.evaluate", params, session_id=sid, timeout=timeout)
+                raise
+
         def _run_eval(by_value: bool) -> dict[str, Any]:
             # userGesture: clipboard / fullscreen APIs need user activation.
             params = {"expression": expression, "returnByValue": by_value,
                       "awaitPromise": await_promise, "userGesture": True}
-            coro = self._cdp("Runtime.evaluate", params, session_id=session_id, timeout=timeout)
-            return _schedule(coro, loop, timeout=timeout + 1)
+            if repl_mode:
+                params["replMode"] = True
+            return _schedule(_eval(params), loop, timeout=timeout + (6 if target_id else 1))
 
         try:
             response = _run_eval(return_by_value)
@@ -306,6 +356,7 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
                         continue
                 with self._state_lock:
                     self._page_session_id = sid
+                    self._page_target_id = target_id
                 return {"ok": True, "url": url}
             return _fail(f"no open page on {origin or 'any site'}" + (" with the expected form" if accept and candidates else ""))
 
@@ -398,6 +449,8 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
                 # are deliberately kept — they reconcile as fresh events arrive (worst case a
                 # stale dialog entry is rejected with "no dialog is showing", logged only).
                 self._page_session_id = None
+                self._page_target_id = None
+                self._eval_sessions.clear()
                 await self._attach_initial_page()
                 self._set_active(True)
                 last_success_at = time.time()
@@ -445,6 +498,7 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
             page_target = (await self._cdp("Target.createTarget", {"url": "about:blank"}))["result"]
         attach = await self._cdp("Target.attachToTarget", {"targetId": page_target["targetId"], "flatten": True})
         self._page_session_id = sid = attach["result"]["sessionId"]
+        self._page_target_id = page_target["targetId"]
         await self._enable_page_domains(sid, timeout=10.0)
         await self._install_dialog_bridge(sid)
 

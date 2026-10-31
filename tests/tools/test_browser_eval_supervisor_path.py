@@ -304,3 +304,39 @@ class TestEvaluateRuntimeDomNodeCrashRetry:
             assert calls == [True]
         finally:
             _stop_supervisor(sup)
+
+
+class TestEvalTabRouting:
+    """hermes-mods: with several tabs, eval runs in the tab agent-browser acts on."""
+
+    def test_multi_tab_eval_is_routed_to_the_active_tab(self, monkeypatch):
+        from unittest.mock import MagicMock
+        import tools.browser_tool as bt
+        from tools import browser_supervisor
+
+        sup = MagicMock()
+        sup.page_target_ids.return_value = ["T1", "T2"]
+        sup.evaluate_runtime.return_value = {"ok": True, "result": 7, "result_type": "number"}
+        reg = MagicMock()
+        reg.get.return_value = sup
+        monkeypatch.setattr(browser_supervisor, "SUPERVISOR_REGISTRY", reg)
+        monkeypatch.setattr(bt, "_active_tab_target_id", lambda task_id: "T2")
+        monkeypatch.setattr(bt._eval_policy, "_eval_ssrf_guard_active", lambda task_id: False)
+        out = json.loads(bt._browser_eval("1 + 6", task_id="t", timeout=30))
+        assert out["result"] == 7
+        assert sup.evaluate_runtime.call_args.kwargs == {"target_id": "T2", "timeout": 30.0}
+
+    def test_supervisor_timeout_message_names_the_knob(self, monkeypatch):
+        from unittest.mock import MagicMock
+        import tools.browser_tool as bt
+        from tools import browser_supervisor
+
+        sup = MagicMock()
+        sup.page_target_ids.return_value = []
+        sup.evaluate_runtime.return_value = {"ok": False, "error": "TimeoutError: "}
+        reg = MagicMock()
+        reg.get.return_value = sup
+        monkeypatch.setattr(browser_supervisor, "SUPERVISOR_REGISTRY", reg)
+        monkeypatch.setattr(bt._eval_policy, "_eval_ssrf_guard_active", lambda task_id: False)
+        out = json.loads(bt._browser_eval("await new Promise(()=>{})", task_id="t"))
+        assert out["success"] is False and "larger `timeout`" in out["error"]

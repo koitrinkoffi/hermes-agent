@@ -1112,22 +1112,43 @@ def _eval_result_or_blocked(effective_task_id: str, parsed: Any, result: dict[st
     return _dumps(_lp._copy_fallback_warning(_eval_ok_response(parsed, **extra), result), default=str)
 
 
-def _eval_supervisor_fast_path(effective_task_id: str, expression: str) -> Optional[str]:
+_EVAL_DEFAULT_TIMEOUT_S = 10.0
+_EVAL_MAX_TIMEOUT_S = 60.0
+
+
+def _eval_supervisor_fast_path(effective_task_id: str, expression: str,
+                               timeout: float = _EVAL_DEFAULT_TIMEOUT_S) -> Optional[str]:
     """``Runtime.evaluate`` on the CDP supervisor's persistent WebSocket (no subprocess cost).
     Tool JSON when the supervisor gave a definitive answer (value, blocked page, or a real
     JS-side exception — NOT retried via subprocess, that would just reproduce it slower);
-    None to fall through to the subprocess path."""
+    None to fall through to the subprocess path.
+
+    hermes-mods: with several tabs open the eval is routed to the tab agent-browser acts on
+    (the supervisor's own session stays on the tab it first attached to); agent-browser is
+    asked which one only when there is a choice, so single-tab evals stay subprocess-free."""
     try:
         from tools.browser_supervisor import SUPERVISOR_REGISTRY  # type: ignore[import-not-found]
         supervisor = SUPERVISOR_REGISTRY.get(effective_task_id)
         if supervisor is None:
             return None
-        sup_result = supervisor.evaluate_runtime(expression)
+        eval_kw: dict[str, Any] = {}
+        try:
+            multi_tab = len(supervisor.page_target_ids()) > 1
+        except Exception:
+            multi_tab = False
+        if multi_tab:
+            eval_kw["target_id"] = _active_tab_target_id(effective_task_id)
+        if timeout != _EVAL_DEFAULT_TIMEOUT_S:
+            eval_kw["timeout"] = timeout
+        sup_result = supervisor.evaluate_runtime(expression, **eval_kw)
         if sup_result.get("ok"):
             return _eval_result_or_blocked(
                 effective_task_id, _parse_eval_value(sup_result.get("result")), {}, method="cdp_supervisor")
         err = sup_result.get("error") or "evaluate_runtime failed"
         if "supervisor" not in err.lower():
+            if err.startswith("TimeoutError"):
+                err = (f"TimeoutError: the expression did not finish within {timeout:g}s. "
+                       "Pass a larger `timeout` (max 60) for slow async work, or read less at once.")
             return _dumps(_err(err))
         logger.debug("browser_eval: supervisor path unavailable (%s), falling back to subprocess", err)
     except ImportError:
@@ -1154,11 +1175,17 @@ def _eval_failure_response(result: dict[str, Any]) -> str:
     return json.dumps(_lp._copy_fallback_warning(_err(err), result))
 
 
-def _browser_eval(expression: str, task_id: Optional[str] = None) -> str:
+def _browser_eval(expression: str, task_id: Optional[str] = None, timeout: Optional[float] = None) -> str:
     """Evaluate JS in the page context. Private-network guard in two halves: the literal
     pre-scan closes direct fetches (they never update ``location.href``); the post-eval
-    page-URL recheck closes navigate-then-read."""
+    page-URL recheck closes navigate-then-read. ``timeout`` (seconds, 1-60, default 10)
+    bounds the supervisor evaluation (hermes-mods browser_eval)."""
     effective_task_id = _last_session_key(task_id or "default")
+    try:
+        eval_timeout = float(timeout) if timeout is not None else _EVAL_DEFAULT_TIMEOUT_S
+    except (TypeError, ValueError):
+        eval_timeout = _EVAL_DEFAULT_TIMEOUT_S
+    eval_timeout = max(1.0, min(eval_timeout, _EVAL_MAX_TIMEOUT_S))
 
     if _eval_policy._eval_ssrf_guard_active(effective_task_id):
         blocked_literal = _eval_policy._expression_targets_private_url(expression)
@@ -1177,8 +1204,15 @@ def _browser_eval(expression: str, task_id: Optional[str] = None) -> str:
     # The supervisor answers over its own WebSocket and never reaches _run_browser_command, so the Bot
     # Desktop lease fence has to bracket it here too — otherwise the one command that reads arbitrary
     # page state is the one a human's takeover does not stop. Same fence, same session identity.
-    fenced = _session.run_fenced(_active_sessions.get(effective_task_id) or {},
-                                 lambda: {"fast": _eval_supervisor_fast_path(effective_task_id, expression)})
+    # hermes-mods: an iframe selected with browser_frame is agent-browser state the supervisor
+    # knows nothing about - evaluate through the CLI, which runs in the selected frame (fork).
+    try:
+        from tools.browser_tool_hermes import frame_selected
+        in_frame = bool(frame_selected(task_id or "default"))
+    except Exception:
+        in_frame = False
+    fenced = _session.run_fenced(_active_sessions.get(effective_task_id) or {}, lambda: {
+        "fast": None if in_frame else _eval_supervisor_fast_path(effective_task_id, expression, eval_timeout)})
     if fenced.get("code") == "human_has_control":
         return _dumps(fenced)
     if fenced["fast"] is not None:
