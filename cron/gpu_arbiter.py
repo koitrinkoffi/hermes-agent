@@ -294,6 +294,33 @@ def _pretty_holder(holder: Optional[str]) -> str:
     return parts[0] if parts else "another run"
 
 
+def upcoming_cron_jobs(exclude: str = "", limit: int = 3) -> list[str]:
+    """Names of the next scheduled jobs, soonest first, for the wait notice. Never raises.
+
+    Runs on the interactive turn's critical path, so it reads jobs.json directly, without the
+    store lock, and returns [] on any problem rather than delay a reply.
+    """
+    try:
+        from cron.jobs import _current_cron_store
+
+        raw = json.loads(_current_cron_store().jobs_file.read_text(encoding="utf-8-sig"))
+        jobs = raw.get("jobs", []) if isinstance(raw, dict) else raw
+        rows = []
+        for j in jobs if isinstance(jobs, list) else []:
+            if not isinstance(j, dict) or not j.get("enabled", True):
+                continue
+            if j.get("paused_at") or str(j.get("state") or "") in {"paused", "completed"}:
+                continue
+            name = str(j.get("name") or "")
+            if not name or name == exclude or not j.get("next_run_at"):
+                continue
+            rows.append((str(j["next_run_at"]), name))
+        rows.sort()
+        return [name for _, name in rows[:limit]]
+    except Exception:
+        return []
+
+
 def _any_turn_in_flight(conn) -> bool:
     """True when any real conversation holds an unexpired turn lease. The reserved arbiter keys
     are excluded, or the gate would block on itself."""
@@ -760,12 +787,20 @@ def format_starvation_alert(job: dict, count: int, waited_seconds: float, reason
 def acquire_for_turn(agent: Any, platform: str) -> Optional[str]:
     """Take the GPU for one agent turn and tell the user what it waits for. Returns the holder
     to hand to :func:`release_for_turn`, or None. Never raises, never blocks past the cap."""
+    # Plain language: the reader may be on Telegram, where "the GPU" and Ctrl+C mean nothing.
+    # Name the job that runs and what is queued behind it.
+    def _wait_notice(elapsed: float, blocker: str) -> None:
+        line = (f"⏳ **{blocker}** is running right now — I'll answer as soon as it finishes "
+                f"({int(elapsed)}s so far).")
+        queued = upcoming_cron_jobs(exclude=str(blocker or ""))
+        if queued:
+            line += "\nScheduled after it: " + ", ".join(queued) + "."
+        agent._emit_status(line)
+
     try:
         outcome, holder = acquire_interactive(
             str(platform or "turn"),
-            on_wait=lambda elapsed, blocker: agent._emit_status(
-                f"⏳ Waiting for the GPU — {blocker} is running "
-                f"({int(elapsed)}s). Ctrl+C to start anyway."),
+            on_wait=_wait_notice,
             should_abort=lambda: getattr(agent, "_interrupt_requested", False),
             # Lend the turn's own SessionDB: borrowing one from the registry would build and
             # tear down a whole SessionDB per turn in a process holding no other reference.
@@ -773,7 +808,8 @@ def acquire_for_turn(agent: Any, platform: str) -> Optional[str]:
         )
         if outcome == "override":
             agent._emit_status(
-                "Starting now; a background run is still using the GPU, so this turn may be slower.")
+                "Starting your answer now — a scheduled job is still finishing in the background, "
+                "so this reply may be a little slower.")
         return holder
     except Exception:
         logger.debug("gpu_arbiter: interactive acquisition skipped", exc_info=True)

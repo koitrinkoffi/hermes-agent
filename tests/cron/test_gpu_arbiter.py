@@ -508,3 +508,52 @@ def test_turn_hook_waits_then_releases(monkeypatch):
     assert db.rows[G.GLOBAL_LEASE_KEY] == holder
     G.release_for_turn(agent, holder)
     assert G.GLOBAL_LEASE_KEY not in db.rows
+
+
+# ── 2026-09-16: plain-language wait notice ────────────────────────────────
+
+
+def test_upcoming_jobs_soonest_first_skipping_paused(temp_home):
+    from cron.jobs import create_job, load_jobs, pause_job, save_jobs
+
+    for name, at in (("late", "2026-08-24T09:00:00+00:00"), ("soon", "2026-08-24T08:00:00+00:00"),
+                     ("held", "2026-08-24T07:30:00+00:00"), ("running", "2026-08-24T07:00:00+00:00")):
+        create_job(prompt="x", schedule="every 5m", name=name)
+    jobs = load_jobs()
+    for j, at in zip(jobs, ("2026-08-24T09:00:00+00:00", "2026-08-24T08:00:00+00:00",
+                            "2026-08-24T07:30:00+00:00", "2026-08-24T07:00:00+00:00")):
+        j["next_run_at"] = at
+    save_jobs(jobs)
+    pause_job("held")
+    assert G.upcoming_cron_jobs(exclude="running") == ["soon", "late"]
+
+
+def test_upcoming_jobs_never_raises(temp_home):
+    (temp_home / "cron").mkdir(exist_ok=True)
+    (temp_home / "cron" / "jobs.json").write_text("{broken", encoding="utf-8")
+    assert G.upcoming_cron_jobs() == []
+
+
+def test_wait_notice_names_the_job_and_the_queue(monkeypatch):
+    db = _FakeDB({G.GLOBAL_LEASE_KEY: "cron:immo-watch:pid=1"})
+    monkeypatch.setattr(G, "_lease_held_by_this_process", lambda conn: False)
+    monkeypatch.setattr(G, "is_enabled", lambda config=None: True)
+    monkeypatch.setattr(G, "interactive_wait_seconds", lambda config=None: 0.5)
+    monkeypatch.setattr(G, "_lease_holder", lambda conn, key: "cron:immo-watch:pid=1")
+    monkeypatch.setattr(G, "upcoming_cron_jobs", lambda exclude="", limit=3: ["mailflow-watch"])
+    monkeypatch.setattr(G.time, "sleep", lambda s: None)
+
+    class _Agent:
+        _session_db = db
+        _interrupt_requested = False
+        statuses = []
+
+        def _emit_status(self, text):
+            self.statuses.append(text)
+
+    agent = _Agent()
+    assert G.acquire_for_turn(agent, "telegram") is None
+    assert "**immo-watch** is running right now" in agent.statuses[0]
+    assert "Scheduled after it: mailflow-watch." in agent.statuses[0]
+    assert "Ctrl+C" not in "".join(agent.statuses)
+    assert agent.statuses[-1].startswith("Starting your answer now")
