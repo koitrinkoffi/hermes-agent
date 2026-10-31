@@ -1,5 +1,5 @@
 {
-  "description": "Targeted find-and-replace edits in files. Use this instead of sed/awk in terminal. Uses fuzzy matching (9 strategies) so minor whitespace/indentation differences won't break it. Returns a unified diff. Auto-runs syntax checks after editing. Finds a unique string and replaces it.",
+  "description": "Replace one unique string in a file (every occurrence with replace_all); use instead of sed/awk. Tolerates whitespace/indent differences, returns a diff, runs a syntax check.",
   "name": "patch",
   "parameters": {
     "properties": {

@@ -523,13 +523,13 @@ from tools.registry import registry, tool_error
 
 WEB_SEARCH_SCHEMA = {
     "name": "web_search",
-    "description": "Search the web for information. Returns up to 5 results by default with titles, URLs, and descriptions. The query is passed through to the configured backend, so operators such as site:domain, filetype:pdf, intitle:word, -term, and \"exact phrase\" may work when the backend supports them.",
+    "description": "Search the web; returns titles, URLs and snippets (5 by default). site:, filetype:, intitle:, -term and \"exact phrase\" work when the backend supports them.",
     "parameters": {
         "type": "object",
         "properties": {
             "query": {
                 "type": "string",
-                "description": "The search query to look up on the web. You may include backend-supported operators such as site:example.com, filetype:pdf, intitle:word, -term, or \"exact phrase\"."
+                "description": "The search query; backend operators allowed."
             },
             "limit": {
                 "type": "integer",
@@ -545,19 +545,19 @@ WEB_SEARCH_SCHEMA = {
 
 WEB_EXTRACT_SCHEMA = {
     "name": "web_extract",
-    "description": "Extract content from web page URLs. Returns clean page content in markdown/text. In some sessions, pages over 5000 chars come back as a summary with a [SUMMARIZED] footer giving the full text's saved path; pass char_limit to get the raw page instead. Also works with PDF URLs (arxiv papers, documents) — pass the PDF link directly. Pages within the char budget (default 15000) return whole; larger pages return a head+tail window with a footer telling you the full text's saved file path and the read_file call to page through the omitted middle. Inline images appear as [IMAGE: alt] placeholders; real image URLs are kept as links. If a URL fails or times out, use the browser tool instead.",
+    "description": "Read web pages (up to 5 URLs, PDF links too) as markdown, without a browser. Pages over 5000 chars may come back summarized: the [SUMMARIZED] footer gives the full text's path, and char_limit returns the raw page. Over char_limit (default 15000) you get head+tail plus a footer naming the saved full text to page with read_file. Images become [IMAGE: alt]. If a URL fails, or the page needs a login or clicks, use the browser.",
     "parameters": {
         "type": "object",
         "properties": {
             "urls": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "List of URLs to extract content from (max 5 URLs per call)",
+                "description": "URLs to read (max 5).",
                 "maxItems": 5
             },
             "char_limit": {
                 "type": "integer",
-                "description": "Optional per-page character budget sent back (default 15000). Pages larger than this are head+tail truncated with the full text stored to disk. Raise it when you need more of a long page inline.",
+                "description": "Per-page chars returned (default 15000, min 2000); longer pages are cut head+tail, full text saved.",
                 "minimum": 2000
             }
         },

@@ -291,9 +291,8 @@ def bridge_tool_schemas(deferred_count: int, listing: Optional[str] = None,
         ),
         _bridge_schema(
             TOOL_DESCRIBE_NAME,
-            f"Load the full JSON schemas for tools returned by `{TOOL_SEARCH_NAME}`. "
-            f"Required before `{TOOL_CALL_NAME}` if a tool's parameters are unknown. "
-            "Batch every schema you need into one call.",
+            "Load the full parameter schemas of deferred tools before "
+            f"`{TOOL_CALL_NAME}`. Put every name you need in one call.",
             {
                 "names": {
                     "type": "array",

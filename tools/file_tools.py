@@ -1160,13 +1160,13 @@ READ_FILE_SCHEMA = {
     # route we trust (_read_file_schema_overrides). Scanned-page coverage
     # teaching lives in the response-time NEEDS-OCR warning
     # (read_extract.py); the schema doesn't pre-teach it.
-    "description": "Read a text file with line numbers and pagination. Use this instead of cat/head/tail in terminal. Output format: 'LINE_NUM|CONTENT'. Suggests similar filenames if not found. Use offset and limit for large files. Reads exceeding ~100K characters are truncated on a line boundary and return a next_offset; continue with offset to read the rest. Documents auto-extract to readable text: .ipynb, Office (.docx/.xlsx/.pptx and legacy .doc/.ppt/.xls), PDF (text layer), OpenDocument, RTF, EPUB, SQLite (.db/.sqlite: schema, row counts, first rows). Cannot read images/binary — use vision_analyze for images.",
+    "description": "Read a text file with line numbers ('LINE_NUM|CONTENT'); use instead of cat/head/tail. Page with offset/limit; a read over ~100K chars stops at a line and returns next_offset. Also extracts text from .docx/.xlsx/.pptx/.doc/.ppt/.xls, PDF (text layer), OpenDocument, RTF, EPUB, .ipynb and SQLite (schema, row counts, first rows). Scans and images: document_to_markdown (OCR) or vision_analyze.",
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Path to the file to read (absolute, relative, or ~/path)"},
-            "offset": {"type": "integer", "description": "Line number to start reading from (1-indexed, default: 1)", "default": 1, "minimum": 1},
-            "limit": {"type": "integer", "description": "Maximum number of lines to read (default: 2000, max: 2000). Reads are additionally capped at a ~100K-character budget with a next_offset continuation.", "default": DEFAULT_READ_LIMIT, "maximum": 2000}
+            "path": {"type": "string", "description": "File path (absolute, relative or ~)."},
+            "offset": {"type": "integer", "description": "First line to read (1-indexed, default 1).", "default": 1, "minimum": 1},
+            "limit": {"type": "integer", "description": "Max lines (default and max 2000).", "default": DEFAULT_READ_LIMIT, "maximum": 2000}
         },
         "required": ["path"]
     }
@@ -1174,7 +1174,7 @@ READ_FILE_SCHEMA = {
 
 WRITE_FILE_SCHEMA = {
     "name": "write_file",
-    "description": "Write content to a file, completely replacing existing content. Use this instead of echo/cat heredoc in terminal. Creates parent directories automatically. OVERWRITES the entire file — use 'patch' for targeted edits. For an EXISTING file, call read_file first: write_file refuses (file untouched) when this task has no current full read/write of the file or the file changed on disk since; on refusal, read_file, merge, then retry. Auto-runs syntax checks on .py/.json/.yaml/.toml and other linted languages; only NEW errors introduced by this write are surfaced (pre-existing errors are filtered out). The result's verified:true means the on-disk content hash was confirmed — do NOT re-read the file to check the write landed.",
+    "description": "Create or overwrite a whole file (parent dirs created); use instead of echo/heredoc. For partial edits use patch. For an EXISTING file, read_file it first: write_file refuses (file untouched) when this task has no current full read/write of it or it changed on disk since; then read_file, merge, retry. Syntax-checks code and config files and reports only errors this write introduced. verified:true means the write landed: do not re-read to check.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -1201,10 +1201,9 @@ PATCH_SCHEMA = {
     # from any model regardless (replay compat + strong models that know
     # V4A anyway): mode defaults to 'replace' when omitted.
     "description": (
-        "Targeted find-and-replace edits in files. Use this instead of sed/awk in terminal. "
-        "Uses fuzzy matching (9 strategies) so minor whitespace/indentation differences won't break it. "
-        "Returns a unified diff. Auto-runs syntax checks after editing. "
-        "Finds a unique string and replaces it."
+        "Replace one unique string in a file (every occurrence with replace_all); "
+        "use instead of sed/awk. Tolerates whitespace/indent differences, returns "
+        "a diff, runs a syntax check."
     ),
     "parameters": {
         "type": "object",
@@ -1239,9 +1238,8 @@ PATCH_SCHEMA = {
 # V4A layer, rendered only for OpenAI-family main models (see PATCH_SCHEMA
 # comment). Kept as data so the override composes it deterministically.
 _PATCH_V4A_DESCRIPTION = (
-    "Targeted find-and-replace edits in files. Use this instead of sed/awk in terminal. "
-    "Uses fuzzy matching (9 strategies) so minor whitespace/indentation differences won't break it. "
-    "Returns a unified diff. Auto-runs syntax checks after editing.\n\n"
+    "Edit files; use instead of sed/awk. Tolerates whitespace/indent differences, "
+    "returns a diff, runs a syntax check.\n\n"
     "REPLACE MODE (mode='replace', default): find a unique string and replace it. "
     "REQUIRED PARAMETERS: mode, path, old_string, new_string.\n"
     "PATCH MODE (mode='patch'): apply V4A multi-file patches for bulk changes. "
@@ -1289,19 +1287,19 @@ def _is_openai_family_main() -> bool:
 
 SEARCH_FILES_SCHEMA = {
     "name": "search_files",
-    "description": "Search file contents or find files by name. Use this instead of grep/rg/find/ls in terminal. Ripgrep-backed, faster than shell equivalents. On macOS, broad searches above the user home automatically skip TCC-protected folders (Desktop, Documents, Downloads, Library, Movies, Music, Pictures); target one directly when access is intentional.\n\nContent search (target='content'): Regex search inside files. Output modes: full matches with line numbers, file paths only, or match counts.\n\nFile search (target='files'): Find files by glob pattern (e.g., '*.py', '*config*'). Also use this instead of ls. Discovery order is the fast bounded default; exact global newest-first order is an explicit opt-in and may scan the full tree.",
+    "description": "Search inside files (target='content', regex) or find files by name (target='files', glob such as '*.py'). Use instead of grep/rg/find/ls. Content results: matching lines, paths only, or counts (output_mode). File results come in fast discovery order; order='modified' gives exact newest-first but may scan the whole tree.",
     "parameters": {
         "type": "object",
         "properties": {
             "pattern": {"type": "string", "description": "Regex pattern for content search, or glob pattern (e.g., '*.py') for file search"},
-            "target": {"type": "string", "enum": ["content", "files"], "description": "'content' searches inside file contents, 'files' searches for files by name", "default": "content"},
-            "path": {"type": "string", "description": "Directory or file to search in (default: current working directory)", "default": "."},
-            "file_glob": {"type": "string", "description": "Filter files by pattern in grep mode (e.g., '*.py' to only search Python files)"},
-            "limit": {"type": "integer", "description": "Maximum number of results to return (default: 50)", "default": 50},
-            "offset": {"type": "integer", "description": "Skip first N results for pagination (default: 0)", "default": 0},
-            "order": {"type": "string", "enum": ["discovery", "modified"], "description": "File-search order: 'discovery' is fast bounded traversal order; 'modified' is exact global newest-first and may scan the full tree; ignored for content", "default": "discovery"},
-            "output_mode": {"type": "string", "enum": ["content", "files_only", "count"], "description": "Output format for grep mode: 'content' shows matching lines with line numbers, 'files_only' lists file paths, 'count' shows match counts per file", "default": "content"},
-            "context": {"type": "integer", "description": "Number of context lines before and after each match (grep mode only)", "default": 0}
+            "target": {"type": "string", "enum": ["content", "files"], "description": "'content' (default) or 'files'.", "default": "content"},
+            "path": {"type": "string", "description": "Directory or file to search (default: cwd).", "default": "."},
+            "file_glob": {"type": "string", "description": "Content search: only files matching this glob, e.g. '*.py'."},
+            "limit": {"type": "integer", "description": "Max results (default 50).", "default": 50},
+            "offset": {"type": "integer", "description": "Skip the first N results (default 0).", "default": 0},
+            "order": {"type": "string", "enum": ["discovery", "modified"], "description": "File search: 'discovery' (default, fast) or 'modified' (newest first, slower).", "default": "discovery"},
+            "output_mode": {"type": "string", "enum": ["content", "files_only", "count"], "description": "Content search: 'content' (lines with numbers, default), 'files_only', or 'count'.", "default": "content"},
+            "context": {"type": "integer", "description": "Content search: lines of context around each match (default 0).", "default": 0}
         },
         "required": ["pattern"]
     }
