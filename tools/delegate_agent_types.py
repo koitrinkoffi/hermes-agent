@@ -123,6 +123,12 @@ def resolve_task_types(task_list: list[dict[str, Any]], top_level: Optional[str]
     for task in task_list:
         name = str(task.get("agent_type") or top_level or "").strip()
         if not name:
+            # 02/11 12:00: a sweep sent 7 BRIEFs to generic subagents (no agent_type), so the drafts lacked the
+            # voice guide and live thread, and the writer lock refused them only at the end. Refuse at once.
+            if _BRIEF_START_RE.search(str(task.get("context") or "")):
+                return [], ('A task carries a BRIEF but no agent_type: a generic subagent never gets Koitrin\'s voice '
+                            'guide or the live thread, and the writer lock will refuse its text. Call again with '
+                            'agent_type="writer-pro" (or "writer"), one delegate_task per message (skill draft-outbound).')
             out.append(None)
             continue
         if name not in cache:
@@ -149,7 +155,7 @@ def _run_context_command(type_def: dict[str, Any], command: str, brief: str) -> 
     path = os.path.expanduser(command)
     argv = [sys.executable, path] if path.endswith(".py") else [path]
     try:
-        proc = subprocess.run(argv, input=brief, capture_output=True, text=True, timeout=_CONTEXT_COMMAND_TIMEOUT)
+        proc = subprocess.run(argv, input=brief, capture_output=True, text=True, timeout=_CONTEXT_COMMAND_TIMEOUT, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"agent_type {type_def.get('name')!r}: the thread could not be read ({exc}). "
                          "Do not write the message without it; tell Koitrin.") from None

@@ -240,6 +240,12 @@ def test_typed_sync_task_runs_in_foreground_with_composed_context_and_records(ho
     assert json.loads((tmp_path / "ledger.jsonl").read_text())["text"] == "Bonjour !"
 
 
+def test_brief_without_agent_type_is_refused():
+    types_, err = T.resolve_task_types([{"goal": "Write it", "context": "BRIEF :\nCHANNEL : linkedin"}])
+    assert types_ == [] and 'agent_type="writer-pro"' in err
+    assert T.resolve_task_types([{"goal": "Read it", "context": "notes about a brief"}]) == ([None], None)
+
+
 def test_unknown_type_is_a_tool_error(home):
     from tools import delegate_tool as dt
     out = json.loads(dt.delegate_task(tasks=[{"goal": "Write the reply", "agent_type": "ghost"}], parent_agent=_parent()))
