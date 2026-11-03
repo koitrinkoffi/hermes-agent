@@ -4,6 +4,7 @@ import logging
 from contextvars import ContextVar
 from contextlib import nullcontext
 from dataclasses import replace
+from types import SimpleNamespace
 
 from gateway.platforms.event import MessageEvent
 from gateway.session_envelope import restore_native
@@ -183,6 +184,17 @@ async def _release_turn_marker(authority, event):
         await authority.runner._clear_durable_active_turn(event)
 
 
+async def _fire_local_post_delivery(authority, live):
+    """A messaging adapter's handler wrapper fires (and drops) the turn's post-delivery callbacks
+    (background-review release, goal notice) in its finally; a local turn calls ``_handle_message``
+    directly, so they stayed on the adapter for good, each closure holding the turn's TurnContext
+    and its AIAgent: one leaked agent per local session, never in the agent cache, so never swept."""
+    adapter = authority.runner._delivery_adapter_for(live.source)
+    if adapter is not None and hasattr(adapter, '_fire_post_delivery_callback'):
+        # No run generation on a local turn: the FIFO drain runs one admission per session at a time.
+        await adapter._fire_post_delivery_callback(live.route, SimpleNamespace())
+
+
 def pause_notice(authority, ref, reason):
     """The committed input stays queued behind a paused FIFO (a turn lost across an owner
     restart, or a head the preflight refused). Tell the platform user once per pause episode
@@ -328,6 +340,11 @@ async def execute_admission(authority, ref, row):
     finally:
         if not handed:
             await _release_turn_marker(authority, event)
+        if live.source.platform == Platform.LOCAL:
+            try:
+                await _fire_local_post_delivery(authority, live)
+            except Exception:
+                logger.debug("Local post-delivery callback failed", exc_info=True)
         executing_admission.reset(token)
         execution_result.reset(result_token)
         api_execution.reset(api_token)
