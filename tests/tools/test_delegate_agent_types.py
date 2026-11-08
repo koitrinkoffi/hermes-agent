@@ -93,6 +93,21 @@ def test_load_unknown_lists_available_and_bad_values_refuse(home):
             T.load_agent_type(name)
 
 
+def test_reasoning_effort_is_parsed_validated_and_applied_to_the_route(home):
+    from tools.delegate_tool_routes import TaskRoute
+    _write_type(home, "w", "---\nreasoning_effort: high\n---\nb")
+    _write_type(home, "plain", "---\n---\nb")
+    _write_type(home, "bad", "---\nreasoning_effort: loud\n---\nb")
+    w, plain = T.load_agent_type("w"), T.load_agent_type("plain")
+    assert w["reasoning_effort"] == "high" and plain["reasoning_effort"] is None
+    with pytest.raises(ValueError, match="reasoning_effort"):
+        T.load_agent_type("bad")
+    route = TaskRoute({"model": "m"}, {}, reasoning_effort="xhigh")
+    assert T.apply_type_reasoning(route, w).reasoning_effort == "high"
+    assert T.apply_type_reasoning(route, plain).reasoning_effort == "xhigh"
+    assert T.apply_type_reasoning(route, None) is route
+
+
 def test_resolve_task_types_per_task_beats_top_level(home):
     _write_type(home, "a", "---\n---\nA")
     _write_type(home, "b", "---\n---\nB")

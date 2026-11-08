@@ -652,6 +652,8 @@ def delegate_task(
                 except ValueError as exc:
                     err = f"agent_type {type_def['name']!r}: model {type_def['model']!r}: {exc}"
                     break
+            if type_def and not routes[i].error:
+                routes[i] = _types.apply_type_reasoning(routes[i], type_def)
     if err:
         return tool_error(err)
     # Fail closed per task: a task its backend cannot route is refused alone (its entry carries the error); the call

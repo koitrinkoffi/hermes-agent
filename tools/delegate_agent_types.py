@@ -103,6 +103,11 @@ def load_agent_type(name: str) -> dict[str, Any]:
     if command is not None and not isinstance(command, str):
         raise ValueError(f"agent_type {name!r}: 'context_command' must be a path string")
     model = meta.get("model")
+    effort = meta.get("reasoning_effort")
+    if effort is not None:
+        from hermes_constants import parse_reasoning_effort
+        if parse_reasoning_effort(effort) is None:
+            raise ValueError(f"agent_type {name!r}: unknown 'reasoning_effort' {effort!r}")
     return {
         "name": name,
         "tools": tools,  # None = inherit the parent's, "none" = no tools, list = whitelist
@@ -112,6 +117,7 @@ def load_agent_type(name: str) -> dict[str, Any]:
         "prompt": body.strip(),
         "context_files": context_files,
         "context_command": command.strip() if command else None,
+        "reasoning_effort": effort,  # None = the delegation default; the writer types pin theirs (08/11)
     }
 
 
@@ -282,6 +288,16 @@ def route_config(type_def: dict[str, Any], parent_agent: Any) -> Optional[dict[s
     else:
         cfg["fallback_providers"] = []
     return cfg
+
+
+def apply_type_reasoning(route: Any, type_def: Optional[dict[str, Any]]) -> Any:
+    """The route with the type's own reasoning level. Why (08/11): writer-pro inherited the session's xhigh and spent
+    1-3k tokens re-checking rules for 3 lines; blind tests on 27 real replies preferred « high » with its new prompt."""
+    effort = (type_def or {}).get("reasoning_effort")
+    if effort is None:
+        return route
+    from dataclasses import replace
+    return replace(route, reasoning_effort=effort)
 
 
 # --------------------------------------------------------------------------- writer ledger
