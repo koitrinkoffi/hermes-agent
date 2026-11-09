@@ -383,6 +383,13 @@ class TestFormatMessageBlockquote:
         assert "\\>" not in result
 
 
+    def test_bare_gt_line_keeps_one_quote(self, adapter):
+        """A blank line inside a quote ('>' alone) must not become a literal '\\>' that splits the quote."""
+        result = adapter.format_message("> Hello,\n>\n> Second paragraph.")
+        assert "\\>" not in result
+        assert result.split("\n")[1] == ">  "
+
+
     def test_gt_in_middle_of_line_still_escaped(self, adapter):
         """Only > at line start is a blockquote; mid-line > should be escaped."""
         result = adapter.format_message("5 > 3")

@@ -5725,6 +5725,9 @@ class TelegramAdapter(TelegramHeldInboundMixin, TelegramTopicRoutingMixin, BaseP
             return _ph(f'{prefix} {_escape_mdv2(content)}')
 
         text = re.sub(r'^((?:\*\*)?>{1,3}) (.+)$', _convert_blockquote, text, flags=re.MULTILINE)
+        # A bare '>' (blank line inside a quote) would be escaped to a literal '\>' and split the quote;
+        # '>' + two spaces is what Telegram renders as one continuous quote with an aired paragraph.
+        text = re.sub(r'^((?:\*\*)?>{1,3})[ \t]*$', lambda m: _ph(f'{m.group(1)}  '), text, flags=re.MULTILINE)
         # 10) Escape remaining special characters in plain text
         text = _escape_mdv2(text)
         # 11) Restore placeholders in reverse insertion order so nested placeholders resolve.
