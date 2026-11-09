@@ -829,8 +829,8 @@ def clear_deferrals(job_id: str) -> Optional[tuple[int, float]]:
 def format_deferral_note(count: int, waited_seconds: float) -> str:
     minutes = int(waited_seconds // 60)
     if minutes >= 1:
-        return f"_(deferred {count}x, {minutes} min waiting for the GPU)_"
-    return f"_(deferred {count}x, {int(waited_seconds)}s waiting for the GPU)_"
+        return f"*(deferred {count}x, {minutes} min waiting for the GPU)*"
+    return f"*(deferred {count}x, {int(waited_seconds)}s waiting for the GPU)*"
 
 
 def format_starvation_alert(job: dict, count: int, waited_seconds: float, reason: str) -> str:

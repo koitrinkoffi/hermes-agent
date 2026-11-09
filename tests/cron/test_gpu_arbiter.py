@@ -485,8 +485,8 @@ def test_lease_taken_elsewhere_defers_unless_always(temp_home, monkeypatch):
 def test_a_run_that_waited_says_so_on_its_delivery():
     from cron.scheduler_gpu_gate import append_deferral_note
 
-    job = {"_gpu_deferral_note": "_(deferred 2x, 3 min waiting for the GPU)_"}
-    assert append_deferral_note(job, "report").endswith("waiting for the GPU)_")
+    job = {"_gpu_deferral_note": "*(deferred 2x, 3 min waiting for the GPU)*"}
+    assert append_deferral_note(job, "report").endswith("waiting for the GPU)*")
     assert append_deferral_note({}, "report") == "report"
 
 
