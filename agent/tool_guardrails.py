@@ -196,7 +196,10 @@ class ToolGuardrailDecision:
 
     @property
     def should_halt(self) -> bool:
-        return self.action in {"block", "halt"}
+        # Local mod (Koitrin backlog 111, 16/11/2026): a « block » refuses THAT call and the turn goes on with
+        # the next step; the controller escalates a repeated block to « halt » (see _decide). Before, the first
+        # block ended the whole turn: on 09/11 one malformed tool_call repeated 5 times killed a whole cron sweep.
+        return self.action == "halt"
 
     def to_metadata(self) -> dict[str, Any]:
         data = asdict(self)
@@ -342,6 +345,9 @@ class ToolCallGuardrailController:
         self._persisted_result_paths: dict[str, str] = {}
         self._turn_web_search_count = 0
         self._turn_subagent_count = 0
+        # block escalation (backlog 111): a 2nd block on the same signature, or the 3rd block of the turn, halts
+        self._block_counts: dict[ToolCallSignature, int] = {}
+        self._turn_block_count = 0
 
     @property
     def halt_decision(self) -> ToolGuardrailDecision | None:
@@ -354,6 +360,14 @@ class ToolCallGuardrailController:
         """Build a warn/block/halt decision; block/halt is also recorded as the turn's halt decision."""
         if message is None:
             message = _DECISION_MESSAGES[code].format(tool_name=tool_name, count=count, **fmt)
+        if action == "block":
+            self._block_counts[signature] = self._block_counts.get(signature, 0) + 1
+            self._turn_block_count += 1
+            if self._block_counts[signature] >= 2 or self._turn_block_count >= 3:
+                action = "halt"  # refused and retried anyway, or refused again and again: stop the turn
+            else:
+                message += (" This call was refused; the rest of the task goes on. Do NOT retry it as is: "
+                            "skip that step and report it in your answer.")
         decision = ToolGuardrailDecision(action, code, message, tool_name, count, signature)
         if decision.should_halt:
             self._halt_decision = decision

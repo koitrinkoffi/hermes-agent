@@ -69,6 +69,9 @@ _HERMES_CORE_TOOLS = [
     "himalaya_envelope_list", "himalaya_envelope_search",
     "himalaya_message_read", "himalaya_message_compose",
     "himalaya_message_copy", "himalaya_message_move",
+    # himalaya_flag (local mod, backlog 113/123, 16/11/2026): mailflow-process marks filed newsletters read and
+    # called it 7 times on 13/11 against « Tool 'himalaya_flag' does not exist » (deferred, not pinned).
+    "himalaya_flag",
     # Local image/music generation (comfyui plugin): the built-in image_gen/video_gen
     # toolsets are disabled here, so nothing else signals the agent can generate at all.
     "comfyui_generate",

@@ -269,7 +269,20 @@ def test_web_search_cap_blocks_after_limit_regardless_of_hard_stop():
     decision = controller.before_call("web_search", {"query": "q4"})
     assert decision.action == "block"
     assert decision.code == "loop_web_search_cap"
-    assert decision.should_halt is True
+    # local mod (backlog 111): the first refusal lets the turn go on; repeated refusals halt it
+    assert decision.should_halt is False
+    assert controller.before_call("web_search", {"query": "q5"}).should_halt is False
+    third = controller.before_call("web_search", {"query": "q6"})
+    assert third.action == "halt" and third.should_halt is True
+
+
+def test_repeated_block_on_same_signature_halts():
+    controller = ToolCallGuardrailController(ToolCallGuardrailConfig(loop_caps=LoopCapConfig(max_web_searches=1)))
+    assert controller.before_call("web_search", {"query": "first"}).action == "allow"
+    first = controller.before_call("web_search", {"query": "same"})
+    assert first.action == "block" and not first.should_halt and controller.halt_decision is None
+    again = controller.before_call("web_search", {"query": "same"})
+    assert again.action == "halt" and again.should_halt and controller.halt_decision is again
 
 
 
