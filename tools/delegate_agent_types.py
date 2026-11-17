@@ -253,6 +253,9 @@ def _known_provider_slugs() -> set[str]:
     except Exception:
         pass
     known.add("custom")
+    # openrouter is resolved apart from PROVIDER_REGISTRY (auth.py), so it was missing here: an agent file with
+    # "openrouter:google/gemma-4-26b-a4b-it:free" became a bare model id on the session provider (17/11).
+    known.add("openrouter")
     return known
 
 

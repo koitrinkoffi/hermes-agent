@@ -186,6 +186,13 @@ def test_provider_prefix_split(monkeypatch):
     assert T.split_provider_model("gemma4:31b") == (None, "gemma4:31b")
 
 
+def test_openrouter_prefix_is_known():
+    # openrouter lives outside PROVIDER_REGISTRY; writer-pro pins it since 17/11.
+    assert "openrouter" in T._known_provider_slugs()
+    assert T.split_provider_model("openrouter:google/gemma-4-26b-a4b-it:free") == (
+        "openrouter", "google/gemma-4-26b-a4b-it:free")
+
+
 def test_route_config_pins_the_model_and_inherits_the_session_model_as_fallback(monkeypatch):
     monkeypatch.setattr(T, "_known_provider_slugs", lambda: {"ollama-cloud"})
     parent = types.SimpleNamespace(provider="custom:halogen", model="halogen-qwen", base_url="http://h/v1")
