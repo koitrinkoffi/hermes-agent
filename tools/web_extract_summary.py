@@ -65,7 +65,7 @@ def _error_label(exc: Exception) -> str:
 
 async def _summarize_page(content: str, url: str, title: str) -> tuple[Optional[str], str]:
     """``(summary, model)`` on success or ``(None, error_label)`` on failure."""
-    from agent.auxiliary_client import _get_task_timeout, get_text_auxiliary_client
+    from agent.auxiliary_client import _get_task_extra_body, _get_task_timeout, get_text_auxiliary_client
 
     try:
         client, model = get_text_auxiliary_client("web_extract")
@@ -80,12 +80,15 @@ async def _summarize_page(content: str, url: str, title: str) -> tuple[Optional[
         {"role": "user", "content": f"{header}\nPAGE CONTENT:\n{content}"},
     ]
     timeout = _get_task_timeout("web_extract")
+    # auxiliary.web_extract.reasoning_effort / extra_body: a reasoning model left on its default spends
+    # the whole max_tokens thinking and returns no text (Nemotron 3.5 on OpenRouter, 2026-11-18).
+    extra = {"extra_body": eb} if (eb := _get_task_extra_body("web_extract")) else {}
     last_error = "unknown error"
     for attempt in range(2):
         try:
             response = await asyncio.to_thread(
                 client.chat.completions.create,
-                model=model, messages=messages, temperature=0.1, max_tokens=2500, timeout=timeout,
+                model=model, messages=messages, temperature=0.1, max_tokens=2500, timeout=timeout, **extra,
             )
         except Exception as exc:
             last_error = _error_label(exc)
