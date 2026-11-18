@@ -41,3 +41,12 @@ def test_autonomous_lane_agrees_with_interactive_lane_on_cjk_punctuation_variant
     for variant in ("【静默】", "静默。", "【沉默】", "沉默。", "**[静默]**", "NO_REPLY."):
         assert is_intentional_silence_response(variant)
         assert is_autonomous_silence_response(variant) == is_intentional_silence_response(variant), variant
+
+
+def test_garbled_silence_tokens_are_silent_on_autonomous_lanes():
+    # hermes-mods: real Flash-Next outputs delivered to Telegram in Nov 2026.
+    from gateway.response_filters import is_autonomous_silence_response
+    for text in ("[SAIENT]", "[", "[SL", "[SAVED]", "[PASS]", "[Silent]", " [SILENT] "):
+        assert is_autonomous_silence_response(text), text
+    for text in ("[Leboncoin] 2 nouvelles annonces", "🏠 Screening du matin", "[1/3] étape", "OK"):
+        assert not is_autonomous_silence_response(text), text

@@ -6,6 +6,7 @@ not what should be persisted in conversation history.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from typing import Any, Optional
 
@@ -82,6 +83,12 @@ def is_intentional_silence_response(response: Any) -> bool:
     return any(c in LIVE_GATEWAY_SILENT_MARKERS for c in _canonical_silence_candidates(response))
 
 
+# hermes-mods: a garbled silence token — the whole response is one short bracketed word, or a lone
+# opening bracket. Flash-Next sent « [SAIENT] », « [ », « [SL », « [SAVED] », « [PASS] » to Telegram
+# (Nov 2026). Autonomous lanes only: no cron report is a single bracketed word.
+_GARBLED_SILENCE_RE = re.compile(r"\[[A-Za-z_ ]{0,12}\]?")
+
+
 def is_autonomous_silence_response(response: Any) -> bool:
     """Loose silence matcher for autonomous lanes (cron, webhook).
 
@@ -98,6 +105,8 @@ def is_autonomous_silence_response(response: Any) -> bool:
     # Bracketed form only for the prefix rule, so a bare "Silent retry succeeded" is NOT swallowed.
     # Same de-punctuating forms as the interactive rule, so ``【静默】`` / ``静默。`` cannot
     # be suppressed in chat yet delivered by cron.
+    if _GARBLED_SILENCE_RE.fullmatch(stripped):
+        return True
     return stripped.upper().startswith(_BRACKETED_SILENCE_MARKERS) or any(
         is_intentional_silence_response(c) for c in (stripped, lines[0], lines[-1])
     )
