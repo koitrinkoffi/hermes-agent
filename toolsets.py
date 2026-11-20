@@ -34,6 +34,10 @@ _HERMES_CORE_TOOLS = [
     "browser_read", "browser_find", "browser_wait", "browser_frame", "browser_fill_form",
     "browser_dialog", "browser_close",
     "browser_vault",  # rides with the browser; deferred by default (tools.tool_search.defer)
+    # browser.page_agent (tools/browser_pa): its own names next to the shared ones; only one set is
+    # ever registered, and unregistered names drop out of the toolset.
+    "browser_select", "browser_press_key", "browser_tabs", "browser_screenshot", "browser_evaluate",
+    "browser_move_mouse", "browser_drag",
     "browser_exec",  # replaces the other browser tools when browser.backend is "browser-use"
     "text_to_speech",
     "todo_list", "memory",

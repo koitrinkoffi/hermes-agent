@@ -39,6 +39,11 @@ _MAX_QUERIES_PER_CALL = 7
 _MAX_DESCRIBE_NAMES_PER_CALL = 10
 
 
+# hermes-mods: names a module defers whatever the config's ``defer`` list says (browser_pa adds
+# browser_evaluate, which must stay a last resort the model goes looking for).
+ALWAYS_DEFERRED: set[str] = set()
+
+
 @dataclass(frozen=True)
 class ToolSearchConfig:
     """Resolved, validated tool-search configuration for a single assembly."""
@@ -55,7 +60,8 @@ class ToolSearchConfig:
 
     @property
     def effective_defer_tools(self) -> frozenset:
-        return _DEFAULT_DEFERRED_TOOLS if self.defer_tools is None else self.defer_tools
+        base = _DEFAULT_DEFERRED_TOOLS if self.defer_tools is None else self.defer_tools
+        return base | frozenset(ALWAYS_DEFERRED)
 
     @classmethod
     def from_raw(cls, raw: Any) -> ToolSearchConfig:

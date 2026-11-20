@@ -289,6 +289,19 @@ def _prompt_override(agent: Any, name: str, default: Optional[str]) -> Optional[
     return default
 
 
+def _browsing_guidance(agent: Any, names: Any) -> Optional[str]:
+    """hermes-mods: how to browse, only when browser.page_agent's tools are loaded."""
+    if "browser_navigate" not in names:
+        return None
+    try:
+        from tools.browser_pa import tools as _pa
+    except Exception:
+        return None
+    if not _pa._installed:
+        return None
+    return _prompt_override(agent, "browsing_guidance", _pa.BROWSING_GUIDANCE)
+
+
 def _tool_guidance_block(agent: Any) -> Optional[str]:
     """Tool-aware behavioral guidance, injected only when the tools are loaded."""
     names = agent.valid_tool_names
@@ -312,6 +325,7 @@ def _tool_guidance_block(agent: Any) -> Optional[str]:
         _prompt_override(agent, "session_search_guidance", SESSION_SEARCH_GUIDANCE) if "session_search" in names else None,
         _prompt_override(agent, "skills_guidance", SKILLS_GUIDANCE) if "skill_manage" in names else None,
         _kanban_guidance,
+        _browsing_guidance(agent, names),
     ]
     # Local mod: blank lines between blocks (upstream: one space) so each block's markdown title
     # starts its own section.

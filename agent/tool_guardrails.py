@@ -20,7 +20,7 @@ from agent.tool_result_classification import (
 
 IDEMPOTENT_TOOL_NAMES = frozenset({
     "read_file", "search_files", "web_search", "web_extract", "session_search", "skill_view", "skills_list",
-    "browser_snapshot", "browser_console", "browser_get_images", "mcp_filesystem_read_file",
+    "browser_snapshot", "browser_console", "browser_get_images", "browser_find", "mcp_filesystem_read_file",
     "mcp_filesystem_read_text_file", "mcp_filesystem_read_multiple_files", "mcp_filesystem_list_directory",
     "mcp_filesystem_list_directory_with_sizes", "mcp_filesystem_directory_tree", "mcp_filesystem_get_file_info",
     "mcp_filesystem_search_files",
@@ -29,6 +29,7 @@ IDEMPOTENT_TOOL_NAMES = frozenset({
 MUTATING_TOOL_NAMES = frozenset({
     "terminal", "execute_code", "write_file", "patch", "todo_list", "memory", "skill_manage",
     "browser_click", "browser_type", "browser_press", "browser_scroll", "browser_navigate", "browser_drag",
+    "browser_select", "browser_press_key", "browser_tabs", "browser_evaluate", "browser_upload",
     "send_message", "cronjob_manage", "delegate_task", "process_manage",
 })
 
@@ -62,7 +63,7 @@ FAILURE_TOLERANT_TOOL_NAMES = frozenset({
 # this turn: the next retry is a new experiment (edit -> re-run), not a replay.
 PROGRESS_RESET_TOOL_NAMES = frozenset({
     "write_file", "patch", "terminal", "execute_code", "browser_click", "browser_type", "browser_press",
-    "browser_navigate", "process_manage", "process", "delegate_task", "send_message", "cronjob",
+    "browser_select", "browser_press_key", "browser_navigate", "process_manage", "process", "delegate_task", "send_message", "cronjob",
     "cronjob_manage", "todo", "todo_list", "memory", "skill_manage",
 })
 

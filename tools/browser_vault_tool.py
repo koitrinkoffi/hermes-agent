@@ -52,6 +52,19 @@ def _check_vault_available() -> bool:
 # JS evaluation plumbing (server-side; results never carry secret values)
 # ---------------------------------------------------------------------------
 
+def _page_agent_eval(task_id: str, expression: str) -> Optional[dict[str, Any]]:
+    """browser.page_agent: the engine's own tab and CDP WebSocket (never argv). None when it is off."""
+    from tools.browser_pa.tools import enabled
+    if not enabled():
+        return None
+    from tools.browser_pa.cdp import CDPError
+    from tools.browser_pa.engine import BrowserActionError, engine
+    try:
+        return {"success": True, "result": engine().eval_page(task_id or "default", expression)}
+    except (BrowserActionError, CDPError) as exc:
+        return {"success": False, "error_type": "eval_failed", "error": str(exc)}
+
+
 def _eval_js(task_id: str, expression: str) -> dict[str, Any]:
     """Evaluate NON-SECRET JS on the current page (inspection, origin reads).
 
@@ -60,6 +73,9 @@ def _eval_js(task_id: str, expression: str) -> dict[str, Any]:
     embed secret values — the fallback places the expression in subprocess
     argv. Use :func:`_eval_js_secret` for secret-bearing expressions.
     """
+    page_agent = _page_agent_eval(task_id, expression)
+    if page_agent is not None:
+        return page_agent
     try:
         from tools.browser_supervisor import SUPERVISOR_REGISTRY
 
@@ -124,6 +140,9 @@ def _eval_js_secret(task_id: str, expression: str) -> dict[str, Any]:
     When no supervisor session is available the caller gets a typed refusal
     (``error_type='supervisor_required'``) and nothing is written.
     """
+    page_agent = _page_agent_eval(task_id, expression)
+    if page_agent is not None:
+        return page_agent
     try:
         supervisor = _ensure_supervisor(task_id)
     except Exception as exc:
@@ -202,6 +221,9 @@ def _focus_bound_origin(task_id: str, origin: str, kind: str) -> Optional[str]:
     """Point the supervisor's page session at the open tab on ``origin`` that holds a ``kind`` form
     (browser_exec sessions open their own tabs, so the tab the supervisor attached to first is rarely the
     login page). Returns the origin when a tab was focused, else None (caller falls back to the current page)."""
+    from tools.browser_pa.tools import enabled
+    if enabled():
+        return None  # page agent: the fill acts on the task's own tab, which browser_tabs switches
     try:
         supervisor = _ensure_supervisor(task_id)
     except Exception:

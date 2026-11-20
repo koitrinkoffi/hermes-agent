@@ -442,6 +442,9 @@ DEFAULT_CONFIG = {
         # Ignored while a cloud provider, Camofox, cdp_url or use_real_profile is active. Also
         # settable via AGENT_BROWSER_ENGINE.
         "engine": "auto",
+        # hermes-mods (2026-11-20): drive the local browser with Unsloth Studio's page agent over CDP
+        # (tools/browser_pa) instead of agent-browser: one tool per job, real input, auto-wait.
+        "page_agent": False,
         # With a cloud provider, auto-spawn local Chromium for LAN/localhost URLs instead
         "auto_local_for_private_urls": True,
         "cdp_url": "",  # persistent CDP endpoint for attaching to an existing Chromium/Chrome

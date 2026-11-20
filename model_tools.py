@@ -148,6 +148,13 @@ def _run_async(coro):
 
 # --- Tool discovery (importing each tools/*.py triggers registry.register) ---
 discover_builtin_tools()
+# hermes-mods: browser.page_agent swaps the agent-browser tools for tools/browser_pa (after discovery,
+# so the legacy modules have registered and can be removed whatever their import order).
+try:
+    from tools.browser_pa.tools import install_if_enabled as _install_page_agent_browser
+    _install_page_agent_browser()
+except Exception as _e:  # the legacy browser stays; never break tool loading
+    logger.warning("page-agent browser tools not installed: %s", _e)
 
 # MCP discovery is deliberately NOT run here: it blocks up to 120 s and the
 # gateway lazy-imports this module inside its event loop; each entry point
@@ -787,6 +794,15 @@ def _pre_dispatch_guards(function_name: str, function_args: dict[str, Any], skip
             logger.debug("pre_tool_call hook error: %s", _hook_err)
         if block_message is not None:
             return function_args, (tool_error(block_message), "plugin_block", block_message)
+
+    # hermes-mods: browser.page_agent refuses curl/Python on a site the browser has open (anti-bot, IP-wide).
+    try:
+        from tools.browser_pa.tools import guard_call as _page_agent_guard
+        _pa_block = _page_agent_guard(function_name, function_args, ids.task_id)
+        if _pa_block is not None:
+            return function_args, (tool_error(_pa_block), "plugin_block", _pa_block)
+    except Exception as _pa_err:
+        logger.debug("browser_pa guard error: %s", _pa_err)
 
     # ACP/Zed edit approval before any file mutation. The requester is bound
     # via ContextVar only for ACP sessions, so CLI/gateway paths are unaffected.
