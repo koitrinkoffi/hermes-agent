@@ -81,6 +81,12 @@ _BASE_FLAGS: Tuple[str, ...] = (
     "--use-mock-keychain",
 )
 
+#: hermes-mods: this box has no monitor, so the GPU paces frames on a vsync rate
+#: it cannot read (``glXGetMscRateOML failed``) and every canvas or WebGL
+#: readback waits ~1 s.  Fingerprinting scripts (ads, consent banners, anti-bot)
+#: do dozens of those, which froze pages for 10-20 s.
+_HOST_FLAGS: tuple[str, ...] = ("--disable-gpu-vsync",)
+
 #: Port 0 lets the kernel pick.  Chromium then writes the real port (and the
 #: browser-target GUID) into ``<profile>/DevToolsActivePort``, which is our only
 #: source of truth.  A fixed, predictable port on a profile that carries live
@@ -327,7 +333,7 @@ def _launch_argv(profile: pathlib.Path, headed: bool) -> List[str]:
             f"and {ENV_FILE}). Refusing to launch a fallback browser: it would "
             "not carry the persistent profile or its logins."
         )
-    argv = [executable, _DEBUG_PORT_FLAG, *_BASE_FLAGS, f"--user-data-dir={profile}"]
+    argv = [executable, _DEBUG_PORT_FLAG, *_BASE_FLAGS, *_HOST_FLAGS, f"--user-data-dir={profile}"]
     if not headed:
         argv.append("--headless=new")
     argv.extend(extra_args())
@@ -358,6 +364,12 @@ def launch_detached(
         (profile / _ACTIVE_PORT_FILE).unlink()
     except OSError:
         pass
+    # hermes-mods: Brave reopened the last session's tabs at every start; a window opens clean.
+    for saved in (profile / "Default" / "Sessions").glob("*"):
+        try:
+            saved.unlink()
+        except OSError:
+            pass
 
     argv = ["setsid", "--fork", *_launch_argv(profile, headed)]
     logger.info("Launching detached browser: %s", shlex.join(argv))
