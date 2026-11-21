@@ -500,9 +500,11 @@ def schema_property() -> dict[str, Any]:
     names = available_types()
     prop: dict[str, Any] = {
         "type": "string",
-        "description": ("Named subagent type from ~/.hermes/agents/<name>.md: its own system prompt, tools and "
-                        "model, and for writer types Koitrin's guide and the live thread read by code. "
-                        "Omit for a generic subagent."),
+        "description": ("Named subagent type (~/.hermes/agents/<name>.md). writer-pro: ONE message Koitrin "
+                        "sends (LinkedIn reply, mail), context starting with « BRIEF : »; it gets his voice guide "
+                        "and the live thread. writer: the same on the session model. reader: read files or web "
+                        "pages and report. extractor: pull fields out of files. researcher: web research. Omit "
+                        "only for a generic helper that needs your tools; never for a draft."),
     }
     if names:
         prop["enum"] = names

@@ -286,7 +286,7 @@ def bridge_tool_schemas(deferred_count: int, listing: Optional[str] = None,
                 "queries": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "One query per capability: service + action + object keywords (e.g. ['gmail send email', 'github create issue']), never a question; every word must match tool text. Searched in parallel.",
+                    "description": "One query per capability: service + action + object keywords (e.g. ['gmail send email', 'github create issue']), never a question; every word must match tool text. Searched in parallel. At most 7 queries per call.",
                 },
                 "limit": {
                     "type": "integer",
@@ -298,7 +298,7 @@ def bridge_tool_schemas(deferred_count: int, listing: Optional[str] = None,
         _bridge_schema(
             TOOL_DESCRIBE_NAME,
             "Load the full parameter schemas of deferred tools before "
-            f"`{TOOL_CALL_NAME}`. Put every name you need in one call.",
+            f"`{TOOL_CALL_NAME}`. Put every name you need in one call (at most 10 names; more: a second call).",
             {
                 "names": {
                     "type": "array",
