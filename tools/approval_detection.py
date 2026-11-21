@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import shlex
+import sys
 import tempfile
 import unicodedata
 
@@ -1576,6 +1577,179 @@ def _protect_hermes_self_files_enabled() -> bool:
     return value is True
 
 
+# hermes-mods (backlog 134, 21/11/2026): Hermes's own code, written from a shell. Pair of
+# file_tools_write_guards._check_own_code_write; tools.approval refuses a match in unattended sessions (cron,
+# kanban, webhook) and leaves interactive sessions alone. Pure: no session or config lookup here.
+_HERMES_HOME_PREFIX = r'(?:~\/\.hermes/|(?:\$home|\$\{home\})/\.hermes/|(?:\$hermes_home|\$\{hermes_home\})/)'
+_OWN_CODE_DIR = (r'(?:plugins|hermes-agent|scripts|agents|local-tools|hooks|installs|tools)(?:/|\b)'
+                 r'|skills(?:/(?!\.hub/)|\b(?!/))')
+_OWN_CODE_TARGET = rf'{_HERMES_HOME_PREFIX}(?:{_OWN_CODE_DIR}|cron/jobs\.json\b)'
+_OWN_CODE_CD = rf'\bcd\s+["\']?{_HERMES_HOME_PREFIX}(?:{_OWN_CODE_DIR})[^\n]*'
+_OWN_CODE_WRITE_PATTERNS = [
+    re.compile(p, re.DOTALL) for p in (
+        rf'(?:>>?|\btee\b(?:\s+-a)?)\s*["\']?{_OWN_CODE_TARGET}',
+        rf'\bsed\s+(?:-[^\s]*i|--in-place)\b[^\n]*{_OWN_CODE_TARGET}',
+        rf'\b(?:perl|ruby)\b[^\n]*(?:^|\s)-[^\s]*i\b[^\n]*{_OWN_CODE_TARGET}',
+        rf'\b(?:cp|mv|install|ln|rsync)\b[^\n]*\s["\']?{_OWN_CODE_TARGET}[^\s"\']*["\']?\s*(?:$|[\n;&|])',
+        rf'\b(?:rm|rmdir|truncate|touch|mkdir|chmod|patch)\b[^\n]*\s["\']?{_OWN_CODE_TARGET}',
+        rf'\bgit\s+(?:-c\s+\S+\s+)*apply\b[^\n]*{_OWN_CODE_TARGET}',
+        rf'\bdd\b[^\n]*\bof=["\']?{_OWN_CODE_TARGET}',
+        # an interpreter payload (python -c, heredoc) that opens the target for writing or replaces it
+        rf'\bopen\(\s*[^)\n]*{_OWN_CODE_TARGET}[^)\n]*,\s*["\'][wax]',
+        rf'{_OWN_CODE_TARGET}[^\n]{{0,200}}\.(?:write_text|write_bytes|unlink|rename|replace|touch)\(',
+        rf'\b(?:shutil\.\w+|os\.(?:remove|rename|replace|unlink))\([^)\n]*{_OWN_CODE_TARGET}',
+    )
+]
+# cd into the code, then an in-place edit or a write to a relative path (matched on one flattened line)
+_OWN_CODE_CD_WRITE_RE = re.compile(
+    rf'{_OWN_CODE_CD}(?:\bsed\s+(?:-[^\s]*i|--in-place)\b|\b(?:perl|ruby)\b[^\n]*\s-[^\s]*i\b'
+    rf'|\bgit\s+apply\b|\bpatch\s|\brm\s+(?:-\S+\s+)*[\w.]|(?<![0-9&>])>>?\s*["\']?[\w.]|\btee\s+(?:-a\s+)?[\w.])')
+OWN_CODE_WRITE_DESCRIPTION = ("write to Hermes's own code (plugins, hermes-agent, scripts, agents, local-tools, "
+                              "hooks, skills, cron/jobs.json)")
+
+
+def detect_own_code_write(command: str) -> str | None:
+    """Description when *command* writes into Hermes's own code, else None."""
+    if not command or (".hermes" not in command and "hermes_home" not in command.lower()):
+        return None  # every absolute spelling contains ".hermes"; only $HERMES_HOME does not
+    if _command_parser_limit_exceeded(command):
+        return None
+    for variant in _command_detection_variants(command):
+        lowered = _lower_preserving_flags(variant)
+        if any(pattern.search(lowered) for pattern in _OWN_CODE_WRITE_PATTERNS):
+            return OWN_CODE_WRITE_DESCRIPTION
+        # the cd rule spans commands: the separators marked as newlines are flattened for it
+        if _OWN_CODE_CD_WRITE_RE.search(lowered.replace("\n", " ")):
+            return OWN_CODE_WRITE_DESCRIPTION
+    return None
+
+
+# hermes-mods (backlog 104, 21/11/2026): pip/uv installs into the Python environment Hermes itself runs on.
+# On 07/11 `pip install -q vastai` removed cryptography from that environment and the next gateway start lost
+# Notion MCP. Flagged in every session (interactive: Koitrin is asked, the smart guardian is skipped; cron:
+# denied by approvals.cron_mode). An install whose target is another environment, named in the command
+# (DIR/bin/pip, --target, --python, VIRTUAL_ENV=, `source DIR/bin/activate`), stays allowed.
+# Hermes's own lazy installs (security.allow_lazy_installs) run uv from Python, never as a terminal command.
+RUNTIME_INSTALL_DESCRIPTION = ("pip/uv install into Hermes's own Python environment (it can break Hermes; "
+                               "use a separate venv: python3 -m venv DIR && DIR/bin/pip install ...)")
+_PIP_EXE_RE = re.compile(r'^pip(?:3(?:\.\d+)?)?$')
+_PYTHON_EXE_RE = re.compile(r'^(?:python(?:\d+(?:\.\d+)?)?|pypy3?)$')
+_INSTALL_WRAPPERS = frozenset({"sudo", "env", "nohup", "time", "exec", "command", "setsid"})
+_INSTALL_TARGET_OPTIONS = frozenset({"--target", "-t", "--prefix", "--root", "--python", "-p"})
+_UV_PROJECT_OPTIONS = frozenset({"--project", "--directory"})
+_ENV_TARGET_VARS = ("virtual_env", "uv_project_environment", "pip_target", "pip_prefix", "pythonuserbase")
+_CODE_INSTALL_RE = re.compile(
+    r"\bpip3?\b['\"\s,\]\[]{1,6}(?:install|uninstall)\b"
+    r"|\buv['\"\s,]{1,4}(?:pip['\"\s,]{1,4}(?:install|uninstall|sync)|add|remove)\b")
+
+
+def _is_hermes_runtime_path(path: str) -> bool:
+    """*path* (lowercased, homes folded to ``~`` by the normalizer) lies in the Hermes home or the running prefix."""
+    path = path.strip("\"'")
+    if re.match(_HERMES_HOME_PREFIX, path) or path in ("~/.hermes", "$hermes_home", "${hermes_home}"):
+        return True
+    for prefix in {sys.prefix, sys.exec_prefix, os.path.dirname(os.path.dirname(sys.executable))}:
+        folded = _lower_preserving_flags(_normalize_command_for_detection(prefix or ""))
+        # /usr and friends are the system interpreter, not Hermes's environment
+        if folded and folded not in ("/usr", "/usr/local", "/") and (path == folded or path.startswith(folded + "/")):
+            return True
+    return False
+
+
+def _option_value(args: list[str], names: frozenset[str]) -> str | None:
+    for i, arg in enumerate(args):
+        if arg in names:
+            return args[i + 1] if i + 1 < len(args) else ""
+        if arg.startswith("--") and "=" in arg and arg.split("=", 1)[0] in names:
+            return arg.split("=", 1)[1]
+    return None
+
+
+def detect_runtime_package_install(command: str) -> str | None:
+    """Description when *command* installs or removes packages in Hermes's own Python environment, else None."""
+    if not command or not re.search(r'\b(?:pip|uv)', command, re.IGNORECASE) or _command_parser_limit_exceeded(command):
+        return None
+    marked = _lower_preserving_flags(_normalize_command_for_detection(
+        _mark_command_starts(_mask_quoted_newlines(command), marker=" \n")))
+    other_env = False      # an earlier `source DIR/bin/activate` / `export VIRTUAL_ENV=DIR` names another environment
+    cd_other = False       # an earlier `cd DIR` outside Hermes
+    for segment in marked.split("\n"):
+        segment = re.split(r'\s(?:&&|\|\||[;|&])(?:\s|$)', segment.strip())[0].strip().lstrip("({ ").rstrip(";&| ")
+        try:
+            tokens = shlex.split(segment, posix=True)
+        except ValueError:
+            tokens = segment.split()
+        env: dict[str, str] = {}
+        while tokens and (tokens[0] in _INSTALL_WRAPPERS or _ENV_ASSIGNMENT_RE.fullmatch(tokens[0])):
+            if tokens[0] not in _INSTALL_WRAPPERS:
+                key, _, value = tokens[0].partition("=")
+                env[key] = value
+            tokens = tokens[1:]
+        if not tokens:  # a bare `VIRTUAL_ENV=DIR` assignment
+            for key in _ENV_TARGET_VARS:
+                if key in env:
+                    other_env = not _is_hermes_runtime_path(env[key])
+            continue
+        exe, args = tokens[0], tokens[1:]
+        base = exe.rsplit("/", 1)[-1]
+        if base == "export":
+            for arg in args:
+                key, _, value = arg.partition("=")
+                if key in _ENV_TARGET_VARS:
+                    other_env = not _is_hermes_runtime_path(value)
+            continue
+        if base in ("source", ".") and args and args[0].endswith("/activate"):
+            other_env = not _is_hermes_runtime_path(args[0])
+            continue
+        if base == "cd" and args:
+            cd_other = not _is_hermes_runtime_path(args[-1])
+            continue
+        project = False
+        if _PIP_EXE_RE.match(base):
+            pass
+        elif _PYTHON_EXE_RE.match(base):
+            if "-m" not in args or args[args.index("-m") + 1:args.index("-m") + 2] != ["pip"]:
+                continue
+            args = args[args.index("-m") + 2:]
+        elif base == "uv":
+            words = [a for a in args if not a.startswith("-")]
+            if words[:1] == ["pip"]:
+                args = args[args.index("pip") + 1:]
+            elif words[:1] and words[0] in ("add", "remove"):
+                project = True
+            else:
+                continue
+        else:
+            continue
+        words = [a for a in args if not a.startswith("-")]
+        if not project and (not words or words[0] not in ("install", "uninstall", "sync")):
+            continue
+        if "--dry-run" in args or "--help" in args:
+            continue
+        if "/" in exe:  # DIR/bin/pip, DIR/bin/python -m pip: that environment, whatever else is said
+            if _is_hermes_runtime_path(exe) or (not exe.startswith(("/", "~", "$")) and not cd_other):
+                return RUNTIME_INSTALL_DESCRIPTION
+            continue
+        target = _option_value(args, _INSTALL_TARGET_OPTIONS)
+        if target is None and project:
+            target = _option_value(args, _UV_PROJECT_OPTIONS)
+        if target is None:
+            target = next((env[key] for key in _ENV_TARGET_VARS if key in env), None)
+        if target is not None:
+            if _is_hermes_runtime_path(target):
+                return RUNTIME_INSTALL_DESCRIPTION
+            continue
+        if other_env or (project and cd_other):
+            continue
+        return RUNTIME_INSTALL_DESCRIPTION
+    return None
+
+
+def code_installs_packages(code: str) -> bool:
+    """An execute_code script that shells out to pip/uv install (the 07/11 path)."""
+    return bool(code) and _CODE_INSTALL_RE.search(code) is not None
+
+
 def detect_dangerous_command(command: str) -> tuple:
     """Check dangerous patterns -> (is_dangerous, pattern_key, description)."""
     if _command_parser_limit_exceeded(command):
@@ -1602,6 +1776,8 @@ def detect_dangerous_command(command: str) -> tuple:
             for pattern_re in _HERMES_SELF_WRITE_PATTERNS:
                 if pattern_re.search(command_lower):
                     return (True, _HERMES_SELF_WRITE_DESCRIPTION, _HERMES_SELF_WRITE_DESCRIPTION)
+    if detect_runtime_package_install(command):
+        return (True, RUNTIME_INSTALL_DESCRIPTION, RUNTIME_INSTALL_DESCRIPTION)
     normalized = _normalize_command_for_detection(command)
     for description, _ in _execution_flag_findings(normalized):
         return (True, description, description)

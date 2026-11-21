@@ -32,7 +32,7 @@ class TestPackageManagerUninstallApproval:
         assert dangerous and key == "package manager uninstall"
 
     @pytest.mark.parametrize("command", [
-        "npm update -g left-pad", "pnpm add left-pad", "yarn install", "pip install left-pad", "brew upgrade left-pad",
+        "npm update -g left-pad", "pnpm add left-pad", "yarn install", "/tmp/v/bin/pip install left-pad", "brew upgrade left-pad",
         'git commit -m "document npm uninstall usage"', 'echo "pip uninstall foo"',
     ])
     def test_install_and_update_stay_unprompted(self, command):

@@ -29,7 +29,8 @@ from tools.approval_context import (
     get_current_session_key,
 )
 from tools.approval_detection import (
-    _approval_key_aliases, _check_sudo_stdin_guard, detect_dangerous_command, detect_hardline_command,
+    RUNTIME_INSTALL_DESCRIPTION, _approval_key_aliases, _check_sudo_stdin_guard, code_installs_packages,
+    detect_dangerous_command, detect_hardline_command,
 )
 from tools.approval_floors import (
     _command_matches_permanent_allowlist, _hardline_block_result, _match_user_deny_rule, _sudo_stdin_block_result,
@@ -1092,6 +1093,25 @@ def _floor_block(command: str, *, sudo_guard: bool = False) -> dict | None:
     return _user_deny_block(command)
 
 
+def _own_code_block(command: str) -> dict | None:
+    """hermes-mods (backlog 134): an unattended session (cron, kanban, webhook) never writes into Hermes's own
+    code from a shell. Not an approval: no mode, yolo or allowlist lifts it; security.cron_own_code_gate does."""
+    try:
+        from tools.approval_detection import detect_own_code_write
+        from tools.file_tools_write_guards import OWN_CODE_REFUSAL, _own_code_gate_enabled, is_unattended_session
+        if not is_unattended_session() or not _own_code_gate_enabled():
+            return None
+        description = detect_own_code_write(command)
+    except Exception:
+        logger.debug("own-code guard failed", exc_info=True)
+        return None
+    if not description:
+        return None
+    logger.warning("Own-code write refused in an unattended session (command: %s)", command[:200])
+    return {"approved": False, "pattern_key": description, "description": description,
+            "message": OWN_CODE_REFUSAL.format(target="The target of this command")}
+
+
 def check_dangerous_command(command: str, env_type: str,
                             approval_callback=None,
                             has_host_access: bool = False) -> dict:
@@ -1100,7 +1120,7 @@ def check_dangerous_command(command: str, env_type: str,
     Returns ``{"approved": True/False, "message": str or None, ...}``."""
     if _should_skip_container_guards(env_type, has_host_access=has_host_access):
         return _user_deny_block(command) or _approved()
-    blocked = _floor_block(command)
+    blocked = _floor_block(command) or _own_code_block(command)
     if blocked is not None:
         return blocked
     if _yolo_active():
@@ -1157,7 +1177,7 @@ def check_all_command_guards(command: str, env_type: str,
     if _should_skip_container_guards(env_type, has_host_access=has_host_access):
         return _user_deny_block(command) or _approved()
 
-    blocked = _floor_block(command, sudo_guard=True)
+    blocked = _floor_block(command, sudo_guard=True) or _own_code_block(command)
     if blocked is not None:
         return blocked
 
@@ -1190,7 +1210,10 @@ def check_all_command_guards(command: str, env_type: str,
         _COMMAND_GATE, command=command, description=description,
         pattern_key=pattern_key, pattern_keys=[pattern_key],
         session_key=session_key, approval_callback=approval_callback,
-        is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask, smart=approval_mode == "smart",
+        is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask,
+        # hermes-mods (backlog 104): the guardian's prompt calls package installs safe; an install into
+        # Hermes's own environment is Koitrin's call, every time.
+        smart=approval_mode == "smart" and pattern_key != RUNTIME_INSTALL_DESCRIPTION,
     )
 
 
@@ -1268,6 +1291,13 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
     # Built only past the early-return gates so common paths don't copy a potentially-large script into this string.
     command = f"execute_code <<'PY'\n{code}\nPY"
 
+    # hermes-mods (backlog 104): a script that shells out to pip/uv install (07/11: `pip install -q vastai` broke
+    # Hermes's environment) is asked under its own key, without the guardian and without a session approval.
+    runtime_install = code_installs_packages(code)
+    if runtime_install:
+        pattern_key = "execute_code_runtime_install"
+        description = f"execute_code script with a {RUNTIME_INSTALL_DESCRIPTION}"
+
     # Without this, "Approve session" / "Always" choices are stored but never
     # consulted, so every execute_code call re-prompts (#39275).
     if is_approved(session_key, pattern_key):
@@ -1281,7 +1311,7 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
         _EXECUTE_CODE_GATE, command=command, description=description, pattern_key=pattern_key,
         pattern_keys=[pattern_key], session_key=session_key,
         approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask,
-        smart=approval_mode == "smart",
+        smart=approval_mode == "smart" and not runtime_install,
         pending_body=lambda: f"**Code:**\n```python\n{redact_sensitive_text(code)}\n```",
     )
 

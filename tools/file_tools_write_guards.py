@@ -236,6 +236,80 @@ def _hermes_self_file_label(resolved: str, real_home: str) -> str | None:
     return None
 
 
+# hermes-mods (backlog 134, 21/11/2026): Hermes's own code is never edited by a session nobody watches.
+# On 17/11 a cron patched plugins/capgemini/ops.py twice after a tool error (« a repair, not a workaround »).
+# Interactive sessions keep today's behaviour: Koitrin sometimes asks Hermes to change its own tools.
+# security.cron_own_code_gate (default true) turns it off.
+_OWN_CODE_DIRS = ("plugins", "hermes-agent", "scripts", "agents", "local-tools", "hooks", "skills",
+                  "installs", "tools")
+_OWN_CODE_FILES = (os.path.join("cron", "jobs.json"),)
+OWN_CODE_REFUSAL = (
+    "REFUSED: {target} is Hermès's own code. A cron session never edits it. Write one line about the "
+    "error in your note / final message and go on with the rest of the task. Do NOT try the same edit "
+    "another way (terminal, a script, a copy elsewhere).")
+
+
+def _own_code_gate_enabled() -> bool:
+    """config.yaml ``security.cron_own_code_gate`` (default true; a config read failure keeps it on)."""
+    try:
+        from hermes_cli.config import cfg_get, load_config_readonly
+        value = cfg_get(load_config_readonly(), "security", "cron_own_code_gate", default=True)
+    except Exception:
+        return True
+    return value is not False
+
+
+def is_unattended_session() -> bool:
+    """True when nobody is at the other end of this session: a cron run (``HERMES_CRON_SESSION``, also seen by
+    its delegated children), a kanban worker, or a programmatic platform (webhook / api_server)."""
+    def _env(name: str) -> str:
+        try:
+            from gateway.session_context import get_session_env
+            return get_session_env(name, "") or ""
+        except Exception:
+            return os.environ.get(name, "") or ""
+    try:
+        from utils import is_truthy_value
+        if is_truthy_value(_env("HERMES_CRON_SESSION")):
+            return True
+    except Exception:
+        pass
+    if _env("HERMES_KANBAN_TASK").strip():
+        return True
+    return _env("HERMES_SESSION_PLATFORM").strip().lower() in {"webhook", "msgraph_webhook", "api_server"}
+
+
+def _own_code_label(resolved: str, real_home: str) -> str | None:
+    """``~/.hermes/<rel>`` when ``resolved`` is Hermes's own code under ``real_home``, else None."""
+    rel = None
+    for name in _OWN_CODE_FILES:
+        if resolved == os.path.join(real_home, name):
+            rel = name
+    for name in _OWN_CODE_DIRS:
+        if resolved == os.path.join(real_home, name) or resolved.startswith(os.path.join(real_home, name) + os.sep):
+            rel = os.path.relpath(resolved, real_home)
+    if rel is None or rel.startswith(os.path.join("skills", ".hub") + os.sep):
+        return None
+    return "~/.hermes/" + rel.replace(os.sep, "/")
+
+
+def _check_own_code_write(paths: list[str], task_id: str = "default", *, unattended: bool | None = None) -> str | None:
+    """Refusal text when an unattended session writes into Hermes's own code, else None. Cron workspaces,
+    state/, work/, cache/ and everything outside the home stay writable. ``unattended`` is for tests."""
+    if unattended is None:
+        unattended = is_unattended_session()
+    if not unattended or not _own_code_gate_enabled():
+        return None
+    homes = _hermes_exempt_homes()
+    for filepath in paths:
+        candidates = {os.path.normpath(_expand_tilde(filepath)), os.path.realpath(_resolved_or_raw(filepath, task_id))}
+        for candidate in candidates:
+            for real_home in homes:
+                if label := _own_code_label(candidate, real_home):
+                    return OWN_CODE_REFUSAL.format(target=label)
+    return None
+
+
 def _protected_instruction_reason(filepath: str, task_id: str = "default",
                                   *, enabled: bool | None = None,
                                   extra_patterns: list[str] | None = None) -> str | None:
