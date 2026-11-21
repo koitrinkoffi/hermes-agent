@@ -302,6 +302,8 @@ OWN_CODE_DENIED = (
     "it or try the same edit another way (terminal, a script, a copy elsewhere). Tell him in one line what you "
     "wanted to change and why, and go on with the rest.")
 OWN_CODE_PATTERN_KEY = "hermes_own_code_write"
+# Card header for these questions, in place of « Hermes wants to run a command that needs your OK » (21/11).
+OWN_CODE_CARD_HEADER = "Hermès veut modifier son propre code"
 
 
 def ask_own_code_approval(display: str, description: str) -> str | None:
@@ -327,7 +329,8 @@ def ask_own_code_approval(display: str, description: str) -> str | None:
     if notify_cb is not None:
         decision = _await_gateway_decision(
             session_key, notify_cb,
-            {"command": display, "description": description, "allow_permanent": False, "allow_session": False, **keys},
+            {"command": display, "description": description, "allow_permanent": False, "allow_session": False,
+             "header": OWN_CODE_CARD_HEADER, **keys},
             surface="gateway")
         if decision.get("notify_failed"):
             return "the approval request could not be delivered to him."
@@ -345,7 +348,8 @@ def ask_own_code_approval(display: str, description: str) -> str | None:
         hook_kwargs = dict(command=display, description=description, session_key=session_key, surface="cli", **keys)
         _fire_approval_hook("pre_approval_request", **hook_kwargs)
         choice = prompt_dangerous_approval(
-            display, description, allow_permanent=False, allow_session=False, approval_callback=callback)
+            display, description, allow_permanent=False, allow_session=False, approval_callback=callback,
+            title=OWN_CODE_CARD_HEADER)
         _fire_approval_hook("post_approval_response", **hook_kwargs, choice=choice)
         if choice == "cancelled":
             return "the approval prompt could not be shown or was not answered."
