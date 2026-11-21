@@ -293,21 +293,131 @@ def _own_code_label(resolved: str, real_home: str) -> str | None:
     return "~/.hermes/" + rel.replace(os.sep, "/")
 
 
-def _check_own_code_write(paths: list[str], task_id: str = "default", *, unattended: bool | None = None) -> str | None:
-    """Refusal text when an unattended session writes into Hermes's own code, else None. Cron workspaces,
-    state/, work/, cache/ and everything outside the home stay writable. ``unattended`` is for tests."""
+# 21/11 (Koitrin): « ça demande systématiquement une autorisation… si je n'ai pas accepté, ça ne le fait pas ».
+# In a session where he can answer, every write to Hermes's own code asks him, each time, for that operation only:
+# no session or permanent scope (an approval for one file never covers another), no smart guardian, no yolo, no
+# allowlist. Denied, unanswered or undeliverable = not written.
+OWN_CODE_DENIED = (
+    "REFUSED: Koitrin n'a pas autorisé cette modification ({target}): {why} Nothing was written. Do NOT retry "
+    "it or try the same edit another way (terminal, a script, a copy elsewhere). Tell him in one line what you "
+    "wanted to change and why, and go on with the rest.")
+OWN_CODE_PATTERN_KEY = "hermes_own_code_write"
+
+
+def ask_own_code_approval(display: str, description: str) -> str | None:
+    """Ask the human once for THIS operation (Telegram buttons « Autoriser une fois » / « Refuser », or the CLI
+    panel). None when approved, else why it was not (a sentence for OWN_CODE_DENIED). Not routed through
+    ``_run_approval_gate``: that one honours yolo, the allowlist and the smart guardian."""
+    try:
+        import tools.approval as _approval
+        from tools.approval_context import _fire_approval_hook, _no_user_can_answer, get_current_session_key
+        from tools.approval_gateway_wait import _await_gateway_decision
+        from tools.approval_prompt import prompt_dangerous_approval
+    except Exception:
+        return "the approval subsystem is unavailable."
+    if _no_user_can_answer():
+        return "nobody is present to approve it."
+    session_key = get_current_session_key()
+    try:
+        with _approval._lock:
+            notify_cb = _approval._gateway_notify_cbs.get(session_key)
+    except Exception:
+        notify_cb = None
+    keys = dict(pattern_key=OWN_CODE_PATTERN_KEY, pattern_keys=[OWN_CODE_PATTERN_KEY])
+    if notify_cb is not None:
+        decision = _await_gateway_decision(
+            session_key, notify_cb,
+            {"command": display, "description": description, "allow_permanent": False, "allow_session": False, **keys},
+            surface="gateway")
+        if decision.get("notify_failed"):
+            return "the approval request could not be delivered to him."
+        if decision.get("cancelled"):
+            return f"the request was withdrawn before he answered ({decision['cancelled']})."
+        choice, timed = decision.get("choice"), not decision.get("resolved")
+    else:
+        try:
+            from tools.terminal_tool import _get_approval_callback
+            callback = _get_approval_callback()
+        except Exception:
+            callback = None
+        if callback is None:
+            return "nobody is present to approve it."
+        hook_kwargs = dict(command=display, description=description, session_key=session_key, surface="cli", **keys)
+        _fire_approval_hook("pre_approval_request", **hook_kwargs)
+        choice = prompt_dangerous_approval(
+            display, description, allow_permanent=False, allow_session=False, approval_callback=callback)
+        _fire_approval_hook("post_approval_response", **hook_kwargs, choice=choice)
+        if choice == "cancelled":
+            return "the approval prompt could not be shown or was not answered."
+        timed = choice == "timeout"
+    if not timed and choice in {"once", "session", "always"}:
+        return None  # whatever was tapped, it grants this one operation; nothing is stored
+    return "he did not answer in time (silence is not consent)." if timed else "he refused."
+
+
+def own_code_labels(paths: list[str], task_id: str = "default") -> list[str]:
+    """``~/.hermes/<rel>`` for each path that is Hermes's own code (input spelling and realpath both checked)."""
+    homes = _hermes_exempt_homes()
+    labels: list[str] = []
+    for filepath in paths:
+        candidates = (os.path.normpath(_expand_tilde(filepath)), os.path.realpath(_resolved_or_raw(filepath, task_id)))
+        label = next((found for c in candidates for home in homes if (found := _own_code_label(c, home))), None)
+        if label and label not in labels:
+            labels.append(label)
+    return labels
+
+
+def _check_own_code_write(paths: list[str], task_id: str = "default", *, unattended: bool | None = None,
+                          summary: str = "") -> str | None:
+    """Gate a write/patch into Hermes's own code; None when it may proceed. An unattended session (cron, kanban,
+    webhook) is refused outright: nobody can approve. Elsewhere Koitrin is asked, for this operation only, with
+    the path(s) and ``summary`` (a one-line diff summary). Cron workspaces, state/, work/, cache/ and everything
+    outside the home are never concerned. ``unattended`` is for tests."""
+    if not _own_code_gate_enabled():
+        return None
+    labels = own_code_labels(paths, task_id)
+    if not labels:
+        return None
     if unattended is None:
         unattended = is_unattended_session()
-    if not unattended or not _own_code_gate_enabled():
-        return None
-    homes = _hermes_exempt_homes()
-    for filepath in paths:
-        candidates = {os.path.normpath(_expand_tilde(filepath)), os.path.realpath(_resolved_or_raw(filepath, task_id))}
-        for candidate in candidates:
-            for real_home in homes:
-                if label := _own_code_label(candidate, real_home):
-                    return OWN_CODE_REFUSAL.format(target=label)
-    return None
+    if unattended:
+        return OWN_CODE_REFUSAL.format(target=labels[0])
+    # skills/ (and SOUL.md, memories/, prompts/) already ask through the protected-instruction gate when
+    # security.protect_hermes_self_files is on: one question per write, not two.
+    if _protect_hermes_self_files():
+        labels = [label for label in labels if not label.startswith("~/.hermes/skills/")]
+        if not labels:
+            return None
+    targets = ", ".join(labels)
+    detail = f" ({summary})" if summary else ""
+    why = ask_own_code_approval(
+        f"modifier {targets}",
+        f"Hermès veut modifier son propre code : {targets}{detail}. Rien n'est écrit sans ton accord.")
+    return None if why is None else OWN_CODE_DENIED.format(target=targets, why=why)
+
+
+def write_summary(path: str, content: str, task_id: str = "default") -> str:
+    """One line for the approval card of a write_file: new file, or old → new line counts."""
+    new_lines = len((content or "").splitlines())
+    try:
+        with open(_resolved_or_raw(path, task_id), encoding="utf-8", errors="replace") as fh:
+            old_lines = sum(1 for _ in fh)
+    except OSError:
+        return f"nouveau fichier, {new_lines} lignes"
+    return f"réécriture complète : {old_lines} → {new_lines} lignes"
+
+
+def patch_summary(mode: str, old_string: str | None, new_string: str | None, patch: str | None,
+                  replace_all: bool = False) -> str:
+    """One line for the approval card of a patch: lines removed and added."""
+    if mode == "patch" and patch:
+        body = [line for line in patch.splitlines() if not line.startswith(("+++", "---", "***"))]
+        added, removed = sum(line.startswith("+") for line in body), sum(line.startswith("-") for line in body)
+        return f"patch : +{added} −{removed} lignes"
+    removed, added = len((old_string or "").splitlines()), len((new_string or "").splitlines())
+    first = next((line.strip() for line in (new_string or "").splitlines() if line.strip()), "")
+    hint = f", commence par « {first[:60]} »" if first else ""
+    return f"remplacement{' (toutes les occurrences)' if replace_all else ''} : −{removed} +{added} lignes{hint}"
 
 
 def _protected_instruction_reason(filepath: str, task_id: str = "default",

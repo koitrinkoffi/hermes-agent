@@ -1094,22 +1094,35 @@ def _floor_block(command: str, *, sudo_guard: bool = False) -> dict | None:
 
 
 def _own_code_block(command: str) -> dict | None:
-    """hermes-mods (backlog 134): an unattended session (cron, kanban, webhook) never writes into Hermes's own
-    code from a shell. Not an approval: no mode, yolo or allowlist lifts it; security.cron_own_code_gate does."""
+    """hermes-mods (backlog 134): a shell write into Hermes's own code. None when the command is not one (or the
+    gate is off). An unattended session (cron, kanban, webhook) is refused outright. Elsewhere Koitrin is asked
+    for this one command: no mode, yolo, allowlist, session approval or smart guardian answers for him
+    (security.cron_own_code_gate turns the whole gate off). His yes is returned as a user approval of that
+    exact command, so the caller runs it without a second question."""
     try:
         from tools.approval_detection import detect_own_code_write
-        from tools.file_tools_write_guards import OWN_CODE_REFUSAL, _own_code_gate_enabled, is_unattended_session
-        if not is_unattended_session() or not _own_code_gate_enabled():
+        from tools.file_tools_write_guards import (
+            OWN_CODE_DENIED, OWN_CODE_REFUSAL, _own_code_gate_enabled, ask_own_code_approval, is_unattended_session,
+        )
+        if not _own_code_gate_enabled():
             return None
         description = detect_own_code_write(command)
+        if not description:
+            return None
+        unattended = is_unattended_session()
     except Exception:
         logger.debug("own-code guard failed", exc_info=True)
         return None
-    if not description:
-        return None
-    logger.warning("Own-code write refused in an unattended session (command: %s)", command[:200])
-    return {"approved": False, "pattern_key": description, "description": description,
-            "message": OWN_CODE_REFUSAL.format(target="The target of this command")}
+    if unattended:
+        logger.warning("Own-code write refused in an unattended session (command: %s)", command[:200])
+        return {"approved": False, "pattern_key": description, "description": description,
+                "message": OWN_CODE_REFUSAL.format(target="The target of this command")}
+    why = ask_own_code_approval(
+        command, "Hermès veut modifier son propre code par le terminal. Rien n'est exécuté sans ton accord.")
+    if why is None:
+        return {"approved": True, "message": None, "user_approved": True, "description": description}
+    return {"approved": False, "pattern_key": description, "description": description, "outcome": "denied",
+            "message": OWN_CODE_DENIED.format(target="this command", why=why)}
 
 
 def check_dangerous_command(command: str, env_type: str,
@@ -1120,7 +1133,9 @@ def check_dangerous_command(command: str, env_type: str,
     Returns ``{"approved": True/False, "message": str or None, ...}``."""
     if _should_skip_container_guards(env_type, has_host_access=has_host_access):
         return _user_deny_block(command) or _approved()
-    blocked = _floor_block(command) or _own_code_block(command)
+    blocked = _floor_block(command)
+    if blocked is None:
+        blocked = _own_code_block(command)  # a refusal, or Koitrin's own yes for this command
     if blocked is not None:
         return blocked
     if _yolo_active():
@@ -1177,7 +1192,7 @@ def check_all_command_guards(command: str, env_type: str,
     if _should_skip_container_guards(env_type, has_host_access=has_host_access):
         return _user_deny_block(command) or _approved()
 
-    blocked = _floor_block(command, sudo_guard=True) or _own_code_block(command)
+    blocked = _floor_block(command, sudo_guard=True)
     if blocked is not None:
         return blocked
 
@@ -1185,6 +1200,10 @@ def check_all_command_guards(command: str, env_type: str,
     prepared = consume_prepared_guard(command, env_type, has_host_access)
     if prepared is not None:
         return prepared
+    # After the prepared decision, so a batch asks once (at preparation), not again at execution.
+    own_code = _own_code_block(command)
+    if own_code is not None:
+        return own_code
 
     approval_mode = approval_context._get_approval_mode()
     if _yolo_active() or approval_mode == "off":
