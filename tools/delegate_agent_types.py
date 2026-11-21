@@ -222,8 +222,19 @@ def resolve_task_types(task_list: list[dict[str, Any]], top_level: Optional[str]
                 cache[name] = load_agent_type(name)
             except ValueError as exc:
                 return [], str(exc)
+        # 21/11 voice study: the 18:00 sweeps of 18-20/11 drafted LinkedIn replies with "writer" (session model)
+        # instead of "writer-pro" (Koitrin's freelance voice). In a cron, a LinkedIn brief always goes to writer-pro.
+        if name == "writer" and _LINKEDIN_BRIEF_RE.search(str(task.get("context") or "")):
+            if cron is None:
+                cron = _is_cron_session()
+            if cron:
+                return [], ('A LinkedIn brief went to agent_type "writer". In a cron every LinkedIn message is '
+                            'freelance: call again with agent_type: writer-pro, same brief.')
         out.append(cache[name])
     return out, None
+
+
+_LINKEDIN_BRIEF_RE = re.compile(r"^\s*CHANNEL\s*:\s*linkedin\b", re.IGNORECASE | re.MULTILINE)
 
 
 # --------------------------------------------------------------------------- context
