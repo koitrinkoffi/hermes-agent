@@ -453,8 +453,9 @@ def make_tool_result_message(
     effect_disposition: str | None = None,
 ) -> dict:
     """Build a tool-result message: OpenAI ``name`` (wire format) plus internal ``tool_name``
-    (session DB). High-risk tool content (web_extract, web_search, browser_*, mcp_*) is
-    wrapped in untrusted-data delimiters — the defense against indirect prompt injection.
+    (session DB). High-risk tool content (web_extract, web_search, browser_*, mcp_*, plugin reads
+    of other people's text) is wrapped in untrusted-data delimiters — the defense against indirect
+    prompt injection.
     """
     # Replay-recovery callers bypass the executor's canonical-id helper, so normalize here too.
     tool_call_id = _normalize_tool_call_id(tool_call_id)
@@ -480,8 +481,21 @@ def make_tool_result_message(
     return message
 
 
+# Local mod (21/11, backlog 144a): plugin READS whose results carry text written by other people (LinkedIn
+# messages, invitations, profiles and posts, mails, mission offers, listings, calendar invitations, CRM
+# notes copied from messages). Reads only: a send's or a write's result carries no outside text, and
+# scripts parse those results from state.db (freelance-sweep audit.py).
+_UNTRUSTED_PLUGIN_READS = frozenset({
+    "linkedin_read_messages", "linkedin_list_conversations", "linkedin_list_invitations",
+    "linkedin_extract_profile", "linkedin_search", "linkedin_search_posts", "linkedin_profile_viewers",
+    "himalaya_envelope_list", "himalaya_envelope_search", "himalaya_message_read", "himalaya_attachment_list",
+    "freelance_crm_find", "freelance_crm_due",
+    "capgemini_jobs", "freework_offers", "collective_opportunities",
+    "leboncoin_enumerate", "seloger_enumerate",
+    "icloud_events_list", "icloud_event_get",
+})
 # Tools whose results carry attacker-controllable content; outputs under 32 chars skip wrapping.
-_UNTRUSTED_TOOL_NAMES = frozenset({"web_extract", "web_search"})
+_UNTRUSTED_TOOL_NAMES = frozenset({"web_extract", "web_search"}) | _UNTRUSTED_PLUGIN_READS
 _UNTRUSTED_TOOL_PREFIXES = ("browser_", "mcp_")
 _UNTRUSTED_WRAP_MIN_CHARS = 32
 
