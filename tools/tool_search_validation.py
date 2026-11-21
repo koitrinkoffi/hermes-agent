@@ -136,6 +136,48 @@ def validate_deferred_call_args(name: str, args: dict[str, Any]) -> Optional[str
         return None
 
 
+# Backlog 111 (21/11/2026): on 09/11 a model sent `calls` five times as the same broken JSON string (first element
+# never closed, no "name") against « not valid JSON: Expecting property name … char 59 ». The error now names the
+# element and shows the shape to send.
+CALLS_EXAMPLE = ('Valid shape, `calls` as a real array (not a string), one object per invocation with its own braces: '
+                 '{"calls": [{"name": "<tool name>", "arguments": {"<parameter>": "<value>"}}]}')
+
+
+def _malformed_element_index(text: str, pos: int) -> int:
+    """Index of the top-level array element that holds character ``pos`` of a broken JSON array string."""
+    depth = index = 0
+    in_string = escaped = False
+    for ch in text[:max(pos, 0)]:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+        elif ch == "," and depth == 1:
+            index += 1
+    return index
+
+
+def _calls_json_error(text: str, error: json.JSONDecodeError) -> str:
+    index = _malformed_element_index(text, error.pos)
+    near = text[max(error.pos - 25, 0):error.pos + 25].replace("\n", " ")
+    return (f"tool_call 'calls' is a string that is not valid JSON: element {index} (calls[{index}]) is malformed "
+            f"near «{near}» ({error.msg}, char {error.pos}). Check that calls[{index}] closes its own braces and has "
+            f"both \"name\" and \"arguments\". Do not resend it unchanged. {CALLS_EXAMPLE}")
+
+
+def _entry_error(position: int, problem: str) -> str:
+    return f"tool_call calls[{position}] {problem}. {CALLS_EXAMPLE}"
+
+
 def normalize_tool_call_entries(args: dict[str, Any]) -> tuple[list[dict[str, Any]], Optional[str]]:
     """Normalize ``tool_call`` arguments into a ``calls[]`` list of entries.
 
@@ -157,19 +199,20 @@ def normalize_tool_call_entries(args: dict[str, Any]) -> tuple[list[dict[str, An
         try:
             raw_calls = json.loads(raw_calls)
         except json.JSONDecodeError as e:
-            return [], f"tool_call 'calls' is not valid JSON: {e}"
+            return [], _calls_json_error(raw_calls, e)
     if isinstance(raw_calls, dict):
         raw_calls = [raw_calls]
     if not isinstance(raw_calls, list) or not raw_calls:
-        return [], "tool_call 'calls' must be a non-empty array of {name, arguments}"
+        return [], f"tool_call 'calls' must be a non-empty array of {{name, arguments}}. {CALLS_EXAMPLE}"
 
     entries: list[dict[str, Any]] = []
     for position, raw in enumerate(raw_calls):
         if not isinstance(raw, dict):
-            return [], f"tool_call calls[{position}] must be an object with 'name' and 'arguments'"
+            return [], _entry_error(position, f"must be an object with 'name' and 'arguments', got {type(raw).__name__}")
         name = str(raw.get("name") or "").strip()
         if not name:
-            return [], f"tool_call calls[{position}] requires a 'name'"
+            keys = ", ".join(sorted(str(k) for k in raw)) or "none"
+            return [], _entry_error(position, f"requires a 'name' (the tool to invoke); it only has: {keys}")
         if name in BRIDGE_TOOL_NAMES:
             return [], f"tool_call cannot invoke '{name}' (it is itself a bridge tool)"
         raw_args = raw.get("arguments")
@@ -183,9 +226,9 @@ def normalize_tool_call_entries(args: dict[str, Any]) -> tuple[list[dict[str, An
             try:
                 raw_args = json.loads(raw_args)
             except json.JSONDecodeError as e:
-                return [], f"tool_call calls[{position}].arguments is not valid JSON: {e}"
+                return [], _entry_error(position, f"('{name}'): its arguments string is not valid JSON ({e})")
         if not isinstance(raw_args, dict):
-            return [], f"tool_call calls[{position}].arguments must be an object"
+            return [], _entry_error(position, f"('{name}'): 'arguments' must be an object, got {type(raw_args).__name__}")
         entries.append({"name": name, "arguments": raw_args})
     return entries, None
 

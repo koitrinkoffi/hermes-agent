@@ -519,3 +519,75 @@ def test_rate_limited_retry_is_not_a_replay_but_stays_bounded(result, throttled,
             break
     else:
         raise AssertionError("a permanently failing endpoint must still halt or block")
+
+
+# ── backlog 111 (21/11/2026): a failing step is abandoned, the cron run goes on ─────────────────
+
+_MALFORMED_09_11 = {"calls": '[{"arguments": {"action": "companies", "name": "IZYFREE"}, {"arguments": {"action": "people"}}]'}
+_ERROR_09_11 = '{"error": "tool_call \'calls\' is not valid JSON: Expecting property name enclosed in double quotes"}'
+
+
+def _cron_controller():
+    config = ToolCallGuardrailConfig.from_mapping(
+        {"hard_stop_enabled": False, "hard_stop_after": {"exact_failure": 5, "idempotent_no_progress": 5}}, platform="cron")
+    assert config.hard_stop_enabled is True  # cron forces hard stops on
+    return ToolCallGuardrailController(config)
+
+
+def _fail(controller):
+    controller.after_call("tool_call", _MALFORMED_09_11, _ERROR_09_11, failed=True)
+    return controller.observe_call("tool_call", _MALFORMED_09_11, _ERROR_09_11, failed=True)
+
+
+def test_five_identical_failing_calls_abandon_the_step_and_do_not_end_a_cron_run():
+    controller = _cron_controller()
+    for _ in range(4):
+        assert controller.before_call("tool_call", _MALFORMED_09_11).allows_execution
+        _fail(controller)
+    assert controller.before_call("tool_call", _MALFORMED_09_11).allows_execution
+    observation = _fail(controller)  # the 5th: before this change, identical_call_streak_halt ended the sweep here
+    assert controller.halt_decision is None
+    assert observation.kind == "identical_failure_step_abandoned"
+    assert "failed 5 times" in observation.notice and "Do not send it again" in observation.notice
+    assert "Skip this step, note it in one line" in observation.notice and "continue" in observation.notice
+    # other work goes on
+    assert controller.before_call("read_file", {"path": "/tmp/a"}).allows_execution
+
+
+def test_abandoned_call_is_refused_without_running_and_only_a_second_streak_ends_the_turn():
+    controller = _cron_controller()
+    for _ in range(5):
+        _fail(controller)
+    for attempt in range(1, 5):
+        refusal = controller.before_call("tool_call", _MALFORMED_09_11)
+        assert refusal.action == "block" and not refusal.should_halt, attempt
+        assert "was not run" in refusal.message and "Skip this step" in refusal.message
+        assert controller.halt_decision is None
+    final = controller.before_call("tool_call", _MALFORMED_09_11)
+    assert final.should_halt and final.code == "abandoned_call_streak_halt"
+    assert controller.halt_decision is final
+
+
+def test_abandoned_call_refusals_do_not_feed_the_block_escalation():
+    controller = _cron_controller()
+    for _ in range(5):
+        _fail(controller)
+    for _ in range(3):
+        controller.before_call("tool_call", _MALFORMED_09_11)
+    assert controller.halt_decision is None  # three refusals: the « third block of the turn » rule is not counted
+
+
+def test_a_fixed_call_after_abandonment_runs():
+    controller = _cron_controller()
+    for _ in range(5):
+        _fail(controller)
+    fixed = {"calls": [{"name": "linkedin_search", "arguments": {"action": "companies", "name": "IZYFREE"}}]}
+    assert controller.before_call("tool_call", fixed).allows_execution
+
+
+def test_attended_cli_sessions_never_halt_on_a_failing_streak():
+    controller = ToolCallGuardrailController(ToolCallGuardrailConfig.from_mapping({}, platform="cli"))
+    for _ in range(7):
+        assert controller.before_call("tool_call", _MALFORMED_09_11).allows_execution
+        observation = _fail(controller)
+    assert controller.halt_decision is None and observation.kind == "identical_call_streak"

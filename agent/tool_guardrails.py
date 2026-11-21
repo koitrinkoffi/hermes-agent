@@ -277,6 +277,9 @@ _DECISION_MESSAGES: dict[str, str] = {
         "Stopped {tool_name}: the same call with identical arguments returned the same result "
         "{count} times in a row. Stop repeating it unchanged; use the result already provided or change strategy."
     ),
+    "abandoned_call_streak_halt": (
+        "Stopped {tool_name}: this exact call failed {count} times, was abandoned, and was then sent again and again."
+    ),
     "identical_cycle_halt": (
         "Stopped {tool_name}: the same repeating cycle of tool calls (period {period}) with identical "
         "arguments and identical results has run {count} times. Repeating the batch unchanged is not "
@@ -291,6 +294,20 @@ _DECISION_MESSAGES: dict[str, str] = {
         "This looks like a runaway delegation loop. Finish the work with the results you have and answer the user."
     ),
 }
+
+# Backlog 111 (21/11/2026): in a cron (hard stops on) five byte-identical FAILING calls no longer end the run. On
+# 09/11 one malformed tool_call sent five times ended the whole 12:00 sweep at the 5th result through
+# identical_call_streak_halt (be7187ad5e only softened before_call's block, which needs a 6th call). Now the step is
+# abandoned with an instruction; the same call sent again is refused without running, and only a second streak of
+# refusals ends the turn.
+_FAILED_STEP_ABANDONED_NOTICE = (
+    "[hermes: this exact {tool_name} call failed {count} times in a row with the same error. Do not send it "
+    "again. Skip this step, note it in one line in your note / final message, and continue with the rest of the task.]"
+)
+_FAILED_STEP_REFUSED = (
+    "Refused {tool_name}: this exact call already failed {count} times and was abandoned; it was not run. Do not "
+    "send it again ({left} more and the whole run stops). Skip this step, note it in one line, continue with the rest."
+)
 
 _IDENTICAL_CALL_NOTICE = (
     "[hermes note: this is the {ordinal} consecutive identical call to "
@@ -349,6 +366,8 @@ class ToolCallGuardrailController:
         # block escalation (backlog 111): a 2nd block on the same signature, or the 3rd block of the turn, halts
         self._block_counts: dict[ToolCallSignature, int] = {}
         self._turn_block_count = 0
+        # backlog 111: signature of an abandoned failing call -> [failures at abandonment, refusals since]
+        self._abandoned_failures: dict[ToolCallSignature, list[int]] = {}
 
     @property
     def halt_decision(self) -> ToolGuardrailDecision | None:
@@ -383,6 +402,20 @@ class ToolCallGuardrailController:
         cap_block = self._check_loop_cap(tool_name, args, signature)
         if cap_block is not None or not self.config.hard_stop_enabled:
             return cap_block or allow
+        abandoned = self._abandoned_failures.get(signature)
+        if abandoned is not None:
+            if self._progress_since_failure.get(signature):
+                del self._abandoned_failures[signature]  # something changed since: a new experiment
+            else:
+                abandoned[1] += 1
+                limit = self.config.exact_failure_block_after
+                if abandoned[1] >= limit:
+                    return self._decide("halt", "abandoned_call_streak_halt", tool_name, abandoned[0], signature)
+                # a refusal of its own, outside the block escalation (2nd block / 3rd block of the turn = halt)
+                return ToolGuardrailDecision(
+                    "block", "abandoned_call_refused",
+                    _FAILED_STEP_REFUSED.format(tool_name=tool_name, count=abandoned[0], left=limit - abandoned[1]),
+                    tool_name, abandoned[0], signature)
         # A mutation since this call last failed makes the retry a new experiment.
         exact_count = 0 if self._progress_since_failure.get(signature) else self._exact_failure_counts.get(signature, 0)
         if exact_count >= self.config.exact_failure_block_after:
@@ -494,7 +527,13 @@ class ToolCallGuardrailController:
             # is tool-agnostic, so with hard stops on, halt at the same threshold (a model
             # replaying a successful `terminal` call otherwise runs to the budget).
             if self.config.hard_stop_enabled and count >= self.config.no_progress_block_after and self._halt_decision is None:
-                self._decide("halt", "identical_call_streak_halt", tool_name, count, signature)
+                if failed and signature not in self._abandoned_failures:
+                    # a failing step is abandoned, the run goes on (backlog 111); before_call refuses it from now on
+                    self._abandoned_failures[signature] = [count, 0]
+                    notice = _FAILED_STEP_ABANDONED_NOTICE.format(tool_name=tool_name, count=count)
+                    kind = "identical_failure_step_abandoned"
+                else:
+                    self._decide("halt", "identical_call_streak_halt", tool_name, count, signature)
 
         # Batch-cycle detection (oh-my-pi#10521): a repeating multi-call cycle resets the
         # consecutive streak on every alternation, so check the call history for a period-p lap.

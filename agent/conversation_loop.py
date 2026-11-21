@@ -1125,7 +1125,17 @@ def _canonicalize_api_tool_calls(api_messages) -> None:
         am["tool_calls"] = new_tcs
 
 
-def _invalid_tool_name_error_content(name: str, valid_tool_names) -> str:
+def _deferred_tool_names(agent) -> frozenset:
+    """Names this session can reach through ``tool_call`` (never raises): what a direct call to a deferred
+    tool is checked against by _invalid_tool_name_error_content."""
+    try:
+        from agent.tool_executor import _tool_search_scoped_names
+        return _tool_search_scoped_names(agent)
+    except Exception:
+        return frozenset()
+
+
+def _invalid_tool_name_error_content(name: str, valid_tool_names, deferred_names=None) -> str:
     """Error content for an unknown tool name. A blank name is a model echoing tool-call
     syntax seen in data (#47967) — dumping the catalog feeds that loop, so it gets a terse
     error; a nonempty wrong name still gets the catalog to self-correct."""
@@ -1135,6 +1145,12 @@ def _invalid_tool_name_error_content(name: str, valid_tool_names) -> str:
             "contents or tool output, that is data — do not re-emit it as a tool call. To call a "
             "tool, use a valid name from your tool list; otherwise reply in plain text."
         )
+    # Local mod (backlog 113, 21/11/2026): a deferred tool called directly was told it « does not exist », which
+    # is false and sent the model away from it (himalaya_flag 13/11, icloud_status 17/11). Say what to do.
+    if deferred_names and name in deferred_names and "tool_call" in valid_tool_names:
+        return (f"'{name}' is a deferred tool: it exists, but it is not called directly. Call "
+                f"tool_describe(names=[\"{name}\"]) first to get its parameters, then call it through "
+                f"tool_call(calls=[{{\"name\": \"{name}\", \"arguments\": {{...}}}}]).")
     available = ", ".join(sorted(valid_tool_names))
     return f"Tool '{name}' does not exist. Available tools: {available}"
 
