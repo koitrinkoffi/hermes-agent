@@ -268,6 +268,126 @@ def test_brief_without_agent_type_is_refused():
     assert T.resolve_task_types([{"goal": "Read it", "context": "notes about a brief"}]) == ([None], None)
 
 
+# ── backlog 154 (21/11): drafting goes to a writer, one message per task, one ledger entry per message ──
+
+CRON_DRAFTS_17_11 = [
+    "Rédiger la réponse LinkedIn de Greg Bouvier (Orcan Intelligence), en français, au tutoiement",
+    "Rédiger la réponse mail de Koitrin à Adel Sabri (Atos) sur la contractualisation de la mission La Poste",
+    "Réponse LinkedIn ultra-courte (2 lignes) de Koitrin à Adrien Leite, français, vouvoiement",
+    "Write the message described in the brief below, in the language named by its LANGUAGE field.",
+    "Prépare un brouillon pour Sonia",
+]
+CRON_NON_DRAFTS = [
+    "Run linkedin_search_posts with action=new and return the FULL raw result: every post with date, author, text",
+    "Read the 12 mails listed below and classify each one (newsletter, client, admin). Return a JSON list.",
+    "Summarise the thread with Capgemini and list the open questions",
+]
+
+
+@pytest.mark.parametrize("goal", CRON_DRAFTS_17_11)
+def test_cron_drafting_task_without_agent_type_is_refused_with_the_exact_call(goal):
+    types_, err = T.resolve_task_types([{"goal": goal, "context": "Fil : …"}], cron=True)
+    assert types_ == []
+    assert "one delegate_task per message, agent_type: writer-pro, context starting with BRIEF :" in err
+
+
+@pytest.mark.parametrize("goal", CRON_NON_DRAFTS)
+def test_cron_generic_task_without_agent_type_still_runs(goal):
+    assert T.resolve_task_types([{"goal": goal}], cron=True) == ([None], None)
+
+
+def test_interactive_untyped_drafting_goal_keeps_todays_behaviour():
+    assert T.resolve_task_types([{"goal": CRON_DRAFTS_17_11[0]}], cron=False) == ([None], None)
+
+
+WRITER = {"name": "writer-pro", "context_files": [{"path": "x"}]}
+
+
+def test_writer_type_rejects_output_schema_and_several_messages():
+    schema = {"type": "object", "properties": {"drafts": {"type": "array"}}}
+    err = T.writer_task_error([{"goal": "Rédiger la réponse", "context": "BRIEF :"}], [WRITER], [schema])
+    assert "remove output_schema" in err and "one delegate_task per message, agent_type: writer-pro" in err
+    err = T.writer_task_error([{"goal": "Rédiger 4 réponses LinkedIn distinctes en français", "context": ""}], [WRITER], [None])
+    assert "ONE message per task" in err
+    two = "BRIEF :\nRECIPIENT : Paul\nINTENT : a\nRECIPIENT : Anne\nINTENT : b"
+    assert "ONE message per task" in T.writer_task_error([{"goal": "Write the message", "context": two}], [WRITER], [None])
+
+
+def test_writer_single_message_and_other_types_are_untouched():
+    schema = {"type": "object"}
+    one = {"goal": "Rédiger la réponse à ses 3 messages", "context": "BRIEF :\nRECIPIENT : Paul"}
+    assert T.writer_task_error([one], [WRITER], [None]) is None
+    assert T.writer_task_error([{"goal": "Find 4 messages", "output_schema": schema}], [{"name": "reader"}], [schema]) is None
+    assert T.writer_task_error([{"goal": "Find 4 messages"}], [None], [schema]) is None
+
+
+def test_writer_delegate_with_output_schema_is_refused_before_any_child(home, tmp_path):
+    from tools import delegate_tool as dt
+    (tmp_path / "guide.md").write_text("LE GUIDE", encoding="utf-8")
+    _write_type(home, "writer", f"---\ntools: none\nsync: true\ncontext_files:\n  - path: {tmp_path}/guide.md\n---\nYou write.")
+    with patch.object(dt, "_build_children") as build:
+        out = json.loads(dt.delegate_task(
+            tasks=[{"goal": "Write the reply", "agent_type": "writer", "context": "BRIEF :\nCHANNEL : chat"}],
+            output_schema={"type": "object", "properties": {"texte": {"type": "string"}}}, parent_agent=_parent()))
+    assert "remove output_schema" in out["error"]
+    build.assert_not_called()
+
+
+def test_four_draft_json_summary_gives_four_plain_text_ledger_entries(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger.jsonl"
+    monkeypatch.setattr(T, "WRITER_LEDGER", str(ledger))
+    summary = json.dumps({"drafts": [{"recipient": "Hajar", "texte": "Bonjour Hajar,\n\nLe voici."},
+                                     {"recipient": "Paul", "texte": "Bonjour Paul,\n\nMerci."},
+                                     {"texte": "Bonjour Anne,\n\nÇa marche."}, {"texte": "Bonjour Lou,\n\nNoté."}]},
+                         ensure_ascii=False)
+    written = T.record_writer_outputs([{"task_index": 0, "status": "completed", "summary": summary}],
+                                      [{"context": "BRIEF :\nCHANNEL : linkedin"}], [WRITER])
+    rows = [json.loads(line) for line in ledger.read_text().splitlines()]
+    assert written == 4 and len(rows) == 4
+    assert [r["text"] for r in rows] == ["Bonjour Hajar,\n\nLe voici.", "Bonjour Paul,\n\nMerci.",
+                                         "Bonjour Anne,\n\nÇa marche.", "Bonjour Lou,\n\nNoté."]
+    assert rows[0]["recipient"] == "Hajar" and rows[0]["channel"] == "linkedin"
+    assert not any(r["text"].lstrip().startswith("{") for r in rows)
+
+
+def test_json_summary_shapes_are_unwrapped_and_plain_text_is_kept():
+    assert T.summary_messages('{"texte": "Bonjour Paul"}') == [("Bonjour Paul", "")]
+    assert T.summary_messages('{"subject": "Re : x", "body": "Bonjour Abdelkader,\\n\\nNoté."}') == [
+        ("Bonjour Abdelkader,\n\nNoté.", "")]
+    assert [t for t, _ in T.summary_messages('```json\n["Premier message complet.", "Second message complet."]\n```')] == [
+        "Premier message complet.", "Second message complet."]
+    assert T.summary_messages("Bonjour Paul,\n\nMerci.") == [("Bonjour Paul,\n\nMerci.", "")]
+    assert T.summary_messages("{pas du json") == [("{pas du json", "")]
+
+
+def test_cron_sync_fallback_result_is_recorded_whatever_the_background_flag(home, tmp_path, monkeypatch):
+    """A writer type without sync: the model asks background=true, a cron runs it synchronously and returns
+    the results with a note. The ledger is keyed on the returned results, not on the flag."""
+    from tools import delegate_tool as dt
+    (tmp_path / "guide.md").write_text("LE GUIDE", encoding="utf-8")
+    _write_type(home, "writer", f"---\ntools: none\ncontext_files:\n  - path: {tmp_path}/guide.md\n---\nYou write.")
+    monkeypatch.setattr(T, "WRITER_LEDGER", str(tmp_path / "ledger.jsonl"))
+    seen = {}
+
+    def fake_run(batch, background):
+        seen["background"] = background
+        return json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "Bonjour !"}],
+                           "note": "The subagent(s) ran SYNCHRONOUSLY and the result is included above."})
+
+    with patch.object(dt, "_build_children", side_effect=lambda tl, ts, r, **kw: ([(0, tl[0], MagicMock())], None)), \
+            patch.object(dt, "_run_batch", side_effect=fake_run):
+        dt.delegate_task(tasks=[{"goal": "Write the reply", "agent_type": "writer", "context": "BRIEF :\nCHANNEL : chat"}],
+                         background=True, parent_agent=_parent())
+    assert seen["background"] is True
+    assert json.loads((tmp_path / "ledger.jsonl").read_text())["text"] == "Bonjour !"
+
+
+def test_background_dispatch_handle_records_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(T, "WRITER_LEDGER", str(tmp_path / "ledger.jsonl"))
+    T.record_from_tool_result(json.dumps({"status": "dispatched", "delegation_id": "d1"}), [{"context": ""}], [WRITER])
+    assert not (tmp_path / "ledger.jsonl").exists()
+
+
 def test_unknown_type_is_a_tool_error(home):
     from tools import delegate_tool as dt
     out = json.loads(dt.delegate_task(tasks=[{"goal": "Write the reply", "agent_type": "ghost"}], parent_agent=_parent()))

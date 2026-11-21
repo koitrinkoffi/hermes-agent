@@ -121,14 +121,94 @@ def load_agent_type(name: str) -> dict[str, Any]:
     }
 
 
-def resolve_task_types(task_list: list[dict[str, Any]], top_level: Optional[str] = None
-                       ) -> tuple[list[Optional[dict[str, Any]]], Optional[str]]:
-    """One type (or None) per task; per-task ``agent_type`` beats the top-level one. (types, error)."""
+# Backlog 154 (21/11): on 17/11 18:00 a sweep sent 14 drafting tasks to generic subagents with no « BRIEF : »
+# marker (« Rédiger la réponse LinkedIn de … », « Réponse LinkedIn courte de Koitrin à … »), so the 02/11 check
+# below never fired: no voice guide, no live thread, nothing in the writer ledger. In a cron the goal is read too.
+_DRAFT_NOUN = (r"(?:messages?|mails?|e-?mails?|courriels?|r[ée]ponses?|repl(?:y|ies)|answers?|brouillons?|drafts?|"
+               r"relances?|follow-?ups?|invitations?)")
+_DRAFT_VERB = (r"(?:r[ée]dige[rz]?|r[ée]digeons|[ée]cri(?:s|re|vez|vons)|formule[rz]?|reformule[rz]?|compose[rz]?|"
+               r"pr[ée]pare[rz]?|draft|write|compose|reply|r[ée]pond(?:s|re|ez)?)")
+_DRAFTING_RE = re.compile(
+    rf"\b{_DRAFT_VERB}\b[^.\n]{{0,80}}?\b{_DRAFT_NOUN}\b"  # « Rédiger la réponse LinkedIn de … », « Write the message … »
+    rf"|^\W*{_DRAFT_NOUN}\b"                                # « Réponse LinkedIn courte de Koitrin à … »
+    r"|\bbrouillons?\b",
+    re.IGNORECASE | re.MULTILINE)
+_SEVERAL_RE = re.compile(
+    r"\b(\d{1,2}|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|plusieurs|chacun(?:e)? des|two|three|four|five|six|"
+    r"seven|eight|several|multiple|each of the)\s+(?:\w+\s+){0,2}?"
+    r"(messages|mails|e-?mails|courriels|r[ée]ponses|replies|answers|brouillons|drafts|relances|invitations)\b",
+    re.IGNORECASE)
+_THEIR_RE = re.compile(r"(?:\b(?:ses|leurs|vos|tes|aux|his|her|their|your)|\bto the|\b[àa] (?:ses|leurs))\s*$", re.IGNORECASE)
+DRAFTING_REFUSAL = ("A drafting task has no agent_type: a generic subagent never gets Koitrin's voice guide or the "
+                    "live thread, and the writer lock will refuse its text. Call again: one delegate_task per "
+                    "message, agent_type: writer-pro, context starting with BRIEF :")
+
+
+def is_drafting_request(goal: Any, context: Any = None) -> bool:
+    """A task that asks for a message to be written (the goal, or the first lines of its context)."""
+    return bool(_DRAFTING_RE.search(str(goal or "")) or _DRAFTING_RE.search(str(context or "")[:300]))
+
+
+def _is_cron_session() -> bool:
+    try:
+        from gateway.session_context import get_session_env
+        from utils import is_truthy_value
+        return is_truthy_value(get_session_env("HERMES_CRON_SESSION", ""))
+    except Exception:
+        return False
+
+
+def is_writer_type(type_def: Optional[dict[str, Any]]) -> bool:
+    """A type whose guide or live thread is read by code: its output is a message Koitrin may send."""
+    return bool(type_def and (type_def.get("context_files") or type_def.get("context_command")))
+
+
+def asks_several_messages(goal: Any, context: Any = None) -> bool:
+    """« Rédiger 4 réponses LinkedIn distinctes » (16/11), or a brief naming several recipients."""
+    text = str(goal or "")
+    for match in _SEVERAL_RE.finditer(text):
+        number = match.group(1)
+        if number in ("1", "un", "une") or _THEIR_RE.search(text[:match.start()]):
+            continue  # « répondre à ses 3 messages » is one reply
+        return True
+    brief = str(context or "")
+    start = _BRIEF_START_RE.search(brief)
+    brief = brief[start.start():] if start else ""
+    recipients = re.findall(_BRIEF_FIELD_RE.format("(?:RECIPIENT|DESTINATAIRE)"), brief, re.MULTILINE)
+    return len(recipients) > 1 or len(_BRIEF_START_RE.findall(brief)) > 1
+
+
+def writer_task_error(task_list: list[dict[str, Any]], types: list[Optional[dict[str, Any]]],
+                      task_schemas: Optional[list[Any]] = None) -> Optional[str]:
+    """Why a writer task is refused, or None. One writer task = one message returned as plain text: on 16/11 one
+    task for 4 drafts with an output_schema came back as one JSON blob, one ledger entry for four messages."""
+    for i, (task, type_def) in enumerate(zip(task_list, types)):
+        if not is_writer_type(type_def):
+            continue
+        name = type_def.get("name")
+        if (task_schemas and i < len(task_schemas) and task_schemas[i]) or task.get("output_schema"):
+            return (f"agent_type {name!r} returns one message as plain text: remove output_schema. "
+                    f"Call again: one delegate_task per message, agent_type: {name}, context starting with BRIEF :")
+        if asks_several_messages(task.get("goal"), task.get("context")):
+            return (f"agent_type {name!r} writes ONE message per task, and this task asks for several. "
+                    f"Call again: one delegate_task per message, agent_type: {name}, context starting with BRIEF : "
+                    "(several tasks in one call are fine: one entry of `tasks` per message).")
+    return None
+
+
+def resolve_task_types(task_list: list[dict[str, Any]], top_level: Optional[str] = None,
+                       cron: Optional[bool] = None) -> tuple[list[Optional[dict[str, Any]]], Optional[str]]:
+    """One type (or None) per task; per-task ``agent_type`` beats the top-level one. (types, error).
+    ``cron`` (default: read from the session) also refuses an untyped drafting task."""
     cache: dict[str, dict[str, Any]] = {}
     out: list[Optional[dict[str, Any]]] = []
     for task in task_list:
         name = str(task.get("agent_type") or top_level or "").strip()
         if not name:
+            if cron is None:
+                cron = _is_cron_session()
+            if cron and is_drafting_request(task.get("goal"), task.get("context")):
+                return [], DRAFTING_REFUSAL
             # 02/11 12:00: a sweep sent 7 BRIEFs to generic subagents (no agent_type), so the drafts lacked the
             # voice guide and live thread, and the writer lock refused them only at the end. Refuse at once.
             if _BRIEF_START_RE.search(str(task.get("context") or "")):
@@ -312,45 +392,108 @@ def _brief_field(brief: str, *names: str) -> str:
     return ""
 
 
+_TEXT_KEYS = ("texte", "text", "message", "body", "corps", "draft", "brouillon", "reponse", "réponse", "reply", "content")
+_LIST_KEYS = ("drafts", "brouillons", "messages", "textes", "texts", "replies", "reponses", "réponses", "results", "items")
+_META_KEYS = frozenset({"subject", "objet", "sujet", "recipient", "destinataire", "to", "name", "nom", "channel", "canal",
+                        "thread", "fil", "language", "langue", "id", "title", "titre", "label", "company", "societe"})
+_RECIPIENT_KEYS = ("recipient", "destinataire", "to", "name", "nom")
+_FENCE_RE = re.compile(r"^```[a-zA-Z]*\s*\n(.*)\n```\s*$", re.DOTALL)
+
+
+def _message_texts(value: Any) -> list[tuple[str, str]]:
+    """(text, recipient) for each message held by a parsed JSON summary; [] when none is found."""
+    if isinstance(value, str):
+        return [(value.strip(), "")] if value.strip() else []
+    if isinstance(value, list):
+        return [pair for item in value for pair in _message_texts(item)]
+    if not isinstance(value, dict):
+        return []
+    recipient = next((str(value[k]).strip() for k in _RECIPIENT_KEYS if isinstance(value.get(k), str)), "")
+    lowered = {str(k).lower(): v for k, v in value.items()}
+    for key in _LIST_KEYS:
+        if isinstance(lowered.get(key), (list, dict)):
+            return _message_texts(lowered[key])
+    for key in _TEXT_KEYS:
+        if isinstance(lowered.get(key), str) and lowered[key].strip():
+            return [(lowered[key].strip(), recipient)]
+    # {"reply_clara": "…", "reply_benjamin": "…"} or {"13": {...}, "14": {...}}: every value that is not a label
+    out: list[tuple[str, str]] = []
+    for key, item in lowered.items():
+        if key in _META_KEYS:
+            continue
+        if isinstance(item, str):
+            if len(item.strip()) >= 20:
+                out.append((item.strip(), recipient))
+        else:
+            out.extend(_message_texts(item))
+    return out
+
+
+def summary_messages(summary: Any) -> list[tuple[str, str]]:
+    """The message texts of a writer's summary. Plain text is one message; a JSON summary ({"texte": …},
+    {"drafts": […]}, {"subject", "body"}) is unwrapped so each ledger entry is the text Koitrin would send."""
+    if not isinstance(summary, str):
+        return _message_texts(summary)
+    text = summary.strip()
+    fenced = _FENCE_RE.match(text)
+    candidate = fenced.group(1).strip() if fenced else text
+    if candidate[:1] in "{[":
+        try:
+            found = _message_texts(json.loads(candidate))
+        except (TypeError, ValueError):
+            found = []
+        if found:
+            return found
+    return [(text, "")] if text else []
+
+
 def record_writer_outputs(results: list[dict[str, Any]], task_list: list[dict[str, Any]],
-                          types: list[Optional[dict[str, Any]]]) -> None:
-    """Append each completed output of a writer-like type (one with context_files/command) to WRITER_LEDGER."""
+                          types: list[Optional[dict[str, Any]]]) -> int:
+    """Append each completed output of a writer-like type (one with context_files/command) to WRITER_LEDGER,
+    one entry per message text. Returns the number of entries written."""
     lines = []
     for entry in results or []:
         idx = entry.get("task_index")
-        type_def = types[idx] if isinstance(idx, int) and idx < len(types) else None
-        if not type_def or not (type_def.get("context_files") or type_def.get("context_command")):
+        type_def = types[idx] if isinstance(idx, int) and 0 <= idx < len(types) else None
+        if not is_writer_type(type_def):
             continue
         if entry.get("status") != "completed" or not entry.get("summary"):
             continue
         brief = (task_list[idx] or {}).get("context") or ""
-        lines.append(json.dumps({
-            "ts": time.time(), "type": type_def.get("name"), "text": str(entry["summary"]).strip(),
-            "channel": _brief_field(brief, "CHANNEL", "CANAL"),
-            "recipient": _brief_field(brief, "RECIPIENT", "DESTINATAIRE"),
-            "thread": _brief_field(brief, "THREAD", "FIL", "MAIL"),
-        }, ensure_ascii=False))
+        for text, recipient in summary_messages(entry["summary"]):
+            lines.append(json.dumps({
+                "ts": time.time(), "type": type_def.get("name"), "text": text,
+                "channel": _brief_field(brief, "CHANNEL", "CANAL"),
+                "recipient": _brief_field(brief, "RECIPIENT", "DESTINATAIRE") or recipient,
+                "thread": _brief_field(brief, "THREAD", "FIL", "MAIL"),
+            }, ensure_ascii=False))
     if not lines:
-        return
+        return 0
     try:
         os.makedirs(os.path.dirname(WRITER_LEDGER), exist_ok=True)
         with open(WRITER_LEDGER, "a", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
     except OSError:
         logger.warning("writer ledger: could not record %d output(s)", len(lines), exc_info=True)
+        return 0
+    return len(lines)
 
 
 def record_from_tool_result(result_json: str, task_list: list[dict[str, Any]],
                             types: list[Optional[dict[str, Any]]]) -> None:
-    """Same, from a foreground delegate_task result (the aggregate JSON)."""
-    if not any(types):
+    """Same, from a delegate_task result that carries the children's results (the aggregate JSON). Keyed on what
+    the call returned, not on the background flag the model sent: a cron « ran SYNCHRONOUSLY » fallback returns
+    results too (backlog 154). A real background dispatch returns a handle with no results: nothing to record."""
+    if not any(is_writer_type(t) for t in types):
         return
     try:
         payload = json.loads(result_json)
     except (TypeError, ValueError):
         return
     if isinstance(payload, dict):
-        record_writer_outputs(payload.get("results") or [], task_list, types)
+        results = [e for key in ("results", "inline_results") if isinstance(payload.get(key), list)
+                   for e in payload[key] if isinstance(e, dict)]
+        record_writer_outputs(results, task_list, types)
 
 
 def schema_property() -> dict[str, Any]:

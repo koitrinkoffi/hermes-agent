@@ -629,6 +629,9 @@ def delegate_task(
     if not err:
         task_types, err = _types.resolve_task_types(task_list, agent_type)
     if not err and any(task_types):
+        # One writer task = one message as plain text (backlog 154): no output_schema, no « 4 réponses ».
+        err = _types.writer_task_error(task_list, task_types, task_schemas)
+    if not err and any(task_types):
         task_list, err = _types.compose_task_contexts(task_list, task_types)
         if not err and any(t and t.get("sync") for t in task_types):
             background = False
@@ -706,8 +709,9 @@ def delegate_task(
         live_home=_live_home, refused=refused,
     )
     result = _run_batch(batch, background)
-    if not background and any(task_types):
-        # Local mod: what the writer types produced, for the approvals plugin's writer lock.
+    if any(task_types):
+        # Local mod: what the writer types produced, for the approvals plugin's writer lock. Recorded whenever the
+        # call returned results, whatever `background` said (a cron runs a background ask synchronously).
         _types.record_from_tool_result(result, task_list, task_types)
     return result
 
