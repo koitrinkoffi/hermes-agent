@@ -3031,6 +3031,11 @@ class TelegramAdapter(TelegramHeldInboundMixin, TelegramTopicRoutingMixin, BaseP
             if disable_fallback:
                 logger.info("[%s] Telegram fallback-IP transport disabled via env", self.name)
             request, get_updates_request = _pair(_with_limits(), {"limits": _updates_limits})
+        try:  # hermes-mods: attention ledger (observe only, Koitrin 22/11/2026); never blocks a send
+            from hermes_attention import instrument_request
+            request = instrument_request(request, "gateway")
+        except Exception:
+            pass
         return request, self._instrument_polling_request(get_updates_request)
 
     async def _initialize_app_with_retries(self, builder) -> None:

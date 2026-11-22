@@ -106,6 +106,25 @@ def _is_telegram_thread_not_found(error: Exception) -> bool:
 
 
 def _telegram_bot(token):
+    """Bot honouring TELEGRAM_PROXY, with the attention ledger on its sends (hermes-mods 22/11/2026)."""
+    return _with_attention_ledger(_telegram_bot_plain(token))
+
+
+def _with_attention_ledger(bot):
+    """Observe-only ledger of what this one-shot send shows Koitrin; only a real PTB request is
+    re-classed (test doubles and anything unexpected pass through untouched). Never raises."""
+    try:
+        from telegram.request import BaseRequest
+        from hermes_attention import instrument_request
+        requests_ = getattr(bot, "_request", None)
+        if isinstance(requests_, tuple) and len(requests_) == 2 and isinstance(requests_[1], BaseRequest):
+            instrument_request(requests_[1], "hermes_send")
+    except Exception:
+        pass
+    return bot
+
+
+def _telegram_bot_plain(token):
     """Bot honouring TELEGRAM_PROXY (standalone sends time out where api.telegram.org is
     blocked); falls back to a direct connection."""
     from telegram import Bot
