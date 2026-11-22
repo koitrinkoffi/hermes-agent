@@ -83,7 +83,7 @@ _PID_RE = re.compile(r"(?:^|:)pid=(\d+)(?::|$)")
 
 _state_file_lock = threading.Lock()
 # Holder -> refresher, for the acquire/release pair used by the turn facade.
-_ACTIVE_INTERACTIVE_LEASES: dict[str, "_HeldLease"] = {}
+_ACTIVE_INTERACTIVE_LEASES: dict[str, _HeldLease] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -159,6 +159,25 @@ def interactive_wait_seconds(config: Optional[dict] = None) -> float:
 def defer_alert_seconds(config: Optional[dict] = None) -> float:
     return _float_setting(
         "gpu_arbiter_defer_alert_minutes", _DEFAULT_DEFER_ALERT_MINUTES, config) * 60.0
+
+
+def max_streams(config: Optional[dict] = None) -> int:
+    """How many generations may run at once (``cron.gpu_arbiter_max_streams``, default 1).
+
+    2026-11-21 (Koitrin): halogen serves 4 sessions from one pooled KV cache, so cron jobs no
+    longer need the GPU to themselves; overlaps are accepted, the arbiter only caps the count.
+    1 keeps the original single-lease behaviour exactly."""
+    raw = _cron_config(config).get("gpu_arbiter_max_streams")
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return 1
+    return max(n, 1)
+
+
+def _slot_keys(config: Optional[dict] = None) -> list[str]:
+    """Lease keys, one per stream. Slot 0 is the historical global key (back-compatible)."""
+    return [GLOBAL_LEASE_KEY] + [f"{GLOBAL_LEASE_KEY}:{i}" for i in range(1, max_streams(config))]
 
 
 def _health_url(config: Optional[dict] = None) -> str:
@@ -273,9 +292,11 @@ def _lease_held_by_this_process(conn) -> bool:
     """Reentrancy guard: True when THIS process already owns the global lease. A cron run holds
     it for its whole execution, and the agent it runs goes through the same turn prologue as a
     user turn; without this the inner turn would queue behind its own parent."""
-    holder = _lease_holder(conn, GLOBAL_LEASE_KEY)
-    match = _PID_RE.search(holder or "")
-    return bool(match and int(match.group(1)) == os.getpid())
+    for key in _slot_keys():
+        match = _PID_RE.search(_lease_holder(conn, key) or "")
+        if match and int(match.group(1)) == os.getpid():
+            return True
+    return False
 
 
 def _pretty_holder(holder: Optional[str]) -> str:
@@ -321,20 +342,25 @@ def upcoming_cron_jobs(exclude: str = "", limit: int = 3) -> list[str]:
         return []
 
 
-def _any_turn_in_flight(conn) -> bool:
-    """True when any real conversation holds an unexpired turn lease. The reserved arbiter keys
-    are excluded, or the gate would block on itself."""
+def _turns_in_flight(conn) -> int:
+    """How many real conversations hold an unexpired turn lease. The reserved arbiter keys (the
+    stream slots and the waiter flag) are excluded, or the gate would count itself."""
     if conn is None:
-        return False
+        return 0
     try:
         row = conn.execute(
             "SELECT COUNT(*) AS n FROM session_turn_leases "
-            "WHERE expires_at > ? AND conversation_id NOT IN (?, ?)",
-            (time.time(), GLOBAL_LEASE_KEY, WAITER_KEY),
+            "WHERE expires_at > ? AND conversation_id NOT IN (?, ?) AND conversation_id NOT LIKE ?",
+            (time.time(), GLOBAL_LEASE_KEY, WAITER_KEY, GLOBAL_LEASE_KEY + ":%"),
         ).fetchone()
     except Exception:
-        return False
-    return bool(row and int(row["n"]) > 0)
+        return 0
+    return int(row["n"]) if row else 0
+
+
+def _any_turn_in_flight(conn) -> bool:
+    """True when any real conversation holds an unexpired turn lease."""
+    return _turns_in_flight(conn) > 0
 
 
 # Messages that mean "the user is talking to Hermes" (2026-10-15). Cron runs and their
@@ -381,6 +407,30 @@ def _seconds_since_last_session_activity(conn) -> Optional[float]:
 # ---------------------------------------------------------------------------
 
 
+def _backend_in_flight(config: Optional[dict] = None) -> Optional[int]:
+    """Requests the inference server reports in flight (+ queued), or None when unknown.
+
+    Two formats: halogen's ``/health`` ({"in_flight", "queued"}, port 8731) and lemonade's
+    ``all_models_loaded`` list (busy entries counted). Unreachable or garbled -> None."""
+    url = _health_url(config)
+    try:
+        import urllib.request
+
+        with urllib.request.urlopen(url, timeout=_DEFAULT_HEALTH_TIMEOUT) as resp:
+            payload = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:
+        return None
+    if isinstance(payload, dict) and "in_flight" in payload:
+        try:
+            return int(payload.get("in_flight") or 0) + int(payload.get("queued") or 0)
+        except (TypeError, ValueError):
+            return None
+    models = payload.get("all_models_loaded") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return None
+    return sum(1 for e in models if isinstance(e, dict) and (e.get("is_busy") or e.get("is_streaming")))
+
+
 def _backend_busy(config: Optional[dict] = None) -> bool:
     """True when the inference server reports a loaded model mid-request.
 
@@ -389,21 +439,8 @@ def _backend_busy(config: Optional[dict] = None) -> bool:
     the collision this module prevents. Unreachable or garbled means "not busy": failing closed
     would stop the cron fleet whenever the server restarts.
     """
-    url = _health_url(config)
-    try:
-        import urllib.request
-
-        with urllib.request.urlopen(url, timeout=_DEFAULT_HEALTH_TIMEOUT) as resp:
-            payload = json.loads(resp.read().decode("utf-8", "replace"))
-    except Exception:
-        logger.debug("gpu_arbiter: backend health probe failed (%s)", url, exc_info=True)
-        return False
-    models = payload.get("all_models_loaded") if isinstance(payload, dict) else None
-    if not isinstance(models, list):
-        return False
-    return any(
-        isinstance(entry, dict) and (entry.get("is_busy") or entry.get("is_streaming"))
-        for entry in models)
+    n = _backend_in_flight(config)
+    return bool(n)
 
 
 # ---------------------------------------------------------------------------
@@ -427,6 +464,38 @@ class GateDecision:
         return f"GateDecision(allowed={self.allowed!r}, reason={self.reason!r})"
 
 
+def _cron_slots_held(conn, config: Optional[dict] = None) -> int:
+    """Stream slots held by cron runs (a conversation holding a slot is already counted as a
+    turn in flight, so it is not counted twice)."""
+    n = 0
+    for key in _slot_keys(config):
+        holder = _lease_holder(conn, key)
+        if holder and not str(holder).startswith("turn:"):
+            n += 1
+    return n
+
+
+def _multi_stream_gate(job: dict, streams: int, config: Optional[dict] = None) -> GateDecision:
+    """Admit while fewer than *streams* generations run: conversations in flight + cron slots
+    held, or what the backend itself reports when that is higher."""
+    with _readonly_conn() as conn:
+        idle = _seconds_since_last_session_activity(conn)
+        quiet = quiet_seconds(config)
+        if quiet > 0 and idle is not None and idle < quiet:
+            return GateDecision(
+                False, f"session active {int(idle)}s ago (quiet period {int(quiet)}s)")
+        in_use = _turns_in_flight(conn) + _cron_slots_held(conn, config)
+        ahead = _older_waiting_job(job)
+        if ahead:
+            return GateDecision(False, f"waiting its turn behind {ahead}")
+    backend = _backend_in_flight(config)
+    if backend is not None:
+        in_use = max(in_use, backend)
+    if in_use >= streams:
+        return GateDecision(False, f"{in_use}/{streams} streams in use")
+    return GateDecision(True)
+
+
 def cron_gate(job: dict, config: Optional[dict] = None) -> GateDecision:
     """Decide whether *job* may start its LLM call now. Every failure mode admits the job."""
     try:
@@ -436,6 +505,10 @@ def cron_gate(job: dict, config: Optional[dict] = None) -> GateDecision:
             return GateDecision(True)
         if resolve_job_gpu_policy(job, config) == "always":
             return GateDecision(True)
+
+        streams = max_streams(config)
+        if streams > 1:
+            return _multi_stream_gate(job, streams, config)
 
         with _readonly_conn() as conn:
             if _any_turn_in_flight(conn):
@@ -521,8 +594,9 @@ class _HeldLease:
     """A held global lease with a background refresher: a run outlives the TTL, and without
     renewal a long run would drop its own lease mid-run and let another job in."""
 
-    def __init__(self, holder: str) -> None:
+    def __init__(self, holder: str, key: str = GLOBAL_LEASE_KEY) -> None:
         self.holder = holder
+        self.key = key
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -534,7 +608,7 @@ class _HeldLease:
                         continue
                     try:
                         db.refresh_session_turn_lease(
-                            GLOBAL_LEASE_KEY, self.holder, ttl_seconds=_LEASE_TTL_SECONDS)
+                            self.key, self.holder, ttl_seconds=_LEASE_TTL_SECONDS)
                     except Exception:
                         logger.debug("gpu_arbiter: lease refresh failed", exc_info=True)
 
@@ -554,17 +628,22 @@ def hold_global_lease(label: str, *, prefix: str = "cron"):
     False when already held: the caller decides, which for a cron job means standing down."""
     holder = _holder_token(prefix, label)
     acquired = False
+    key = GLOBAL_LEASE_KEY
     lease: Optional[_HeldLease] = None
     try:
         with _shared_db() as db:
             if db is not None:
-                try:
-                    acquired = bool(db.try_acquire_session_turn_lease(
-                        GLOBAL_LEASE_KEY, holder, ttl_seconds=_LEASE_TTL_SECONDS))
-                except Exception:
-                    logger.debug("gpu_arbiter: lease acquire failed", exc_info=True)
+                for key in _slot_keys():      # one slot per stream; slot 0 alone when max is 1
+                    try:
+                        acquired = bool(db.try_acquire_session_turn_lease(
+                            key, holder, ttl_seconds=_LEASE_TTL_SECONDS))
+                    except Exception:
+                        logger.debug("gpu_arbiter: lease acquire failed", exc_info=True)
+                        acquired = False
+                    if acquired:
+                        break
         if acquired:
-            lease = _HeldLease(holder)
+            lease = _HeldLease(holder, key)
             lease.start_refresh()
         yield acquired
     finally:
@@ -574,7 +653,7 @@ def hold_global_lease(label: str, *, prefix: str = "cron"):
             with _shared_db() as db:
                 if db is not None:
                     with contextlib.suppress(Exception):
-                        db.release_session_turn_lease(GLOBAL_LEASE_KEY, holder)
+                        db.release_session_turn_lease(key, holder)
 
 
 def _set_waiter(db, holder: str) -> bool:
