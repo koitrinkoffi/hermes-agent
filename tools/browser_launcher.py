@@ -63,7 +63,7 @@ ENV_FILE = HERMES_DIR / ".env"
 #: verbatim so a browser started here is indistinguishable from one started by
 #: the daemon — same feature set, same suppressed prompts, same profile
 #: behaviour.  Captured from a live agent-browser 0.33.0 launch on 2026-08-29.
-_BASE_FLAGS: Tuple[str, ...] = (
+_BASE_FLAGS: tuple[str, ...] = (
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-background-networking",
@@ -105,7 +105,7 @@ _PROBE_TIMEOUT = 2.0
 # Configuration
 # ---------------------------------------------------------------------------
 
-def _env_file_values() -> Dict[str, str]:
+def _env_file_values() -> dict[str, str]:
     """Parse ``~/.hermes/.env`` into a dict.
 
     ``AGENT_BROWSER_EXECUTABLE_PATH`` and ``AGENT_BROWSER_ARGS`` reach the
@@ -117,7 +117,7 @@ def _env_file_values() -> Dict[str, str]:
     ``local-tools/hermes_browser.py`` was written to stop.  So read the file
     directly as a fallback rather than trusting the ambient environment.
     """
-    values: Dict[str, str] = {}
+    values: dict[str, str] = {}
     try:
         raw = ENV_FILE.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -149,7 +149,7 @@ def browser_executable() -> str:
     return _setting("AGENT_BROWSER_EXECUTABLE_PATH")
 
 
-def extra_args() -> List[str]:
+def extra_args() -> list[str]:
     """User-supplied Chromium flags from ``AGENT_BROWSER_ARGS``.
 
     agent-browser splits this on commas (not spaces), so a flag may itself
@@ -159,14 +159,14 @@ def extra_args() -> List[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
-def local_browser_config() -> Dict[str, Any]:
+def local_browser_config() -> dict[str, Any]:
     """Read ``browser.local`` (profile_dir / headed) with safe defaults.
 
     Mirrors ``browser_tool._get_local_browser_settings()`` but tolerates the
     absence of the Hermes config module, so this file stays importable from a
     plain interpreter.
     """
-    config: Dict[str, Any] = {"profile_dir": None, "headed": False}
+    config: dict[str, Any] = {"profile_dir": None, "headed": False}
     try:
         from hermes_cli.config import read_raw_config
 
@@ -243,7 +243,7 @@ def websocket_url(base: str) -> Optional[str]:
     return None
 
 
-def tab_fingerprint(base: Optional[str] = None) -> Optional[Tuple[str, ...]]:
+def tab_fingerprint(base: Optional[str] = None) -> Optional[tuple[str, ...]]:
     """Sorted tuple of open page URLs, or None when no browser is reachable.
 
     Used by the inactivity net to tell "nobody touched this browser" from
@@ -271,7 +271,7 @@ def tab_fingerprint(base: Optional[str] = None) -> Optional[Tuple[str, ...]]:
 # ---------------------------------------------------------------------------
 
 #: Variables a headed Chromium needs in order to reach the display server.
-_GRAPHICAL_KEYS: Tuple[str, ...] = (
+_GRAPHICAL_KEYS: tuple[str, ...] = (
     "DISPLAY",
     "WAYLAND_DISPLAY",
     "XAUTHORITY",
@@ -280,18 +280,18 @@ _GRAPHICAL_KEYS: Tuple[str, ...] = (
 )
 
 
-def _systemd_user_environment() -> Dict[str, str]:
+def _systemd_user_environment() -> dict[str, str]:
     """Graphical session variables as ``systemd --user`` knows them."""
     try:
         completed = subprocess.run(
             ["systemctl", "--user", "show-environment"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, timeout=5, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return {}
     if completed.returncode != 0:
         return {}
-    values: Dict[str, str] = {}
+    values: dict[str, str] = {}
     for line in completed.stdout.splitlines():
         if "=" in line:
             key, value = line.split("=", 1)
@@ -299,7 +299,7 @@ def _systemd_user_environment() -> Dict[str, str]:
     return values
 
 
-def launch_env() -> Dict[str, str]:
+def launch_env() -> dict[str, str]:
     """``os.environ`` plus whatever graphical variables it is missing.
 
     A headed Chromium with no ``DISPLAY``/``WAYLAND_DISPLAY`` (and no
@@ -325,7 +325,7 @@ def launch_env() -> Dict[str, str]:
     return env
 
 
-def _launch_argv(profile: pathlib.Path, headed: bool) -> List[str]:
+def _launch_argv(profile: pathlib.Path, headed: bool) -> list[str]:
     executable = browser_executable()
     if not executable:
         raise RuntimeError(
@@ -338,6 +338,37 @@ def _launch_argv(profile: pathlib.Path, headed: bool) -> List[str]:
         argv.append("--headless=new")
     argv.extend(extra_args())
     return argv
+
+
+def _forget_window_placement(profile: pathlib.Path) -> None:
+    """hermes-mods: drop the saved window geometry before a launch.
+
+    The box usually runs with no monitor (every DRM connector disconnected).
+    Brave saves ``browser.window_placement`` at each close, even with no screen
+    (then with a zero work area), and a headed start that restores a saved
+    placement while no output exists dies with SIGTRAP before CDP comes up.
+    Proven on a profile copy 2026-11-21: the same profile minus this one key
+    starts; launch -> clean close -> relaunch crashes. Without it the window
+    opens at its default size and the CDP viewport still applies.
+    Only called from launch_detached, i.e. when no browser holds the profile.
+    """
+    prefs = profile / "Default" / "Preferences"
+    try:
+        data = json.loads(prefs.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    browser = data.get("browser")
+    if not isinstance(browser, dict):
+        return
+    removed = [browser.pop(key, None) for key in ("window_placement", "window_placement_popup")]
+    if not any(value is not None for value in removed):
+        return
+    tmp = prefs.with_name(prefs.name + ".hermes-tmp")
+    try:
+        tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, prefs)
+    except OSError as exc:
+        logger.debug("could not clear window placement in %s: %s", prefs, exc)
 
 
 def launch_detached(
@@ -370,6 +401,7 @@ def launch_detached(
             saved.unlink()
         except OSError:
             pass
+    _forget_window_placement(profile)
 
     argv = ["setsid", "--fork", *_launch_argv(profile, headed)]
     logger.info("Launching detached browser: %s", shlex.join(argv))
@@ -394,7 +426,7 @@ def ensure_running(
     timeout: float = DEFAULT_LAUNCH_TIMEOUT,
     profile: Optional[pathlib.Path] = None,
     headed: Optional[bool] = None,
-) -> Tuple[str, bool]:
+) -> tuple[str, bool]:
     """Guarantee a reachable browser; return ``(cdp_http_base, attached)``.
 
     ``attached`` is True when we joined a browser that was already open — the
@@ -443,9 +475,9 @@ def ensure_running(
 # Shutdown
 # ---------------------------------------------------------------------------
 
-def _browser_pids(profile: pathlib.Path) -> List[int]:
+def _browser_pids(profile: pathlib.Path) -> list[int]:
     """Main browser processes bound to *profile* (renderers excluded)."""
-    pids: List[int] = []
+    pids: list[int] = []
     try:
         import psutil
     except ImportError:
