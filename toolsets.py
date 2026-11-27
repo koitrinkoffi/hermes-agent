@@ -25,19 +25,21 @@ _HERMES_CORE_TOOLS = [
     # `browser` toolset subagents are granted against) and are deferred through
     # tools.tool_search.defer; the fork's rarely needed tools (start, mouse, mouse_wheel, drag)
     # are not core, so tool_search defers them while the registry keeps them in `browser`.
+    # Unpinned 27/11/2026 (never called from 28/10 to 27/11, same reason): browser_pdf,
+    # browser_upload, browser_select, browser_drag.
     "browser_navigate", "browser_snapshot", "browser_click",
     "browser_type", "browser_scroll", "browser_back",
     "browser_press", "browser_get_images", "browser_console", "browser_cdp",
     "browser_vision", "browser_eval",
-    "browser_download", "browser_dropzone_upload", "browser_pdf",
-    "browser_tab", "browser_upload",
+    "browser_download", "browser_dropzone_upload",
+    "browser_tab",
     "browser_read", "browser_find", "browser_wait", "browser_frame", "browser_fill_form",
     "browser_dialog", "browser_close",
     "browser_vault",  # rides with the browser; deferred by default (tools.tool_search.defer)
     # browser.page_agent (tools/browser_pa): its own names next to the shared ones; only one set is
     # ever registered, and unregistered names drop out of the toolset.
-    "browser_select", "browser_press_key", "browser_tabs", "browser_screenshot", "browser_evaluate",
-    "browser_move_mouse", "browser_drag",
+    "browser_press_key", "browser_tabs", "browser_screenshot", "browser_evaluate",
+    "browser_move_mouse",
     "browser_exec",  # replaces the other browser tools when browser.backend is "browser-use"
     "text_to_speech",
     "todo_list", "memory",
@@ -62,20 +64,27 @@ _HERMES_CORE_TOOLS = [
     # Credential vault (bitwarden plugin): the agent must consult the vault before
     # asking Koitrin for any login, and a deferred tool it cannot see by name defeats
     # that (observed: repeated CLI / skill_view / tool_describe fumbles). Delete stays
-    # deferred (destructive; still reachable via tool_search).
-    "bitwarden_search", "bitwarden_fill", "bitwarden_new_password", "bitwarden_edit",
+    # deferred (destructive; still reachable via tool_search). new_password unpinned
+    # 27/11/2026: never called from 28/10 to 27/11.
+    "bitwarden_search", "bitwarden_fill", "bitwarden_edit",
     # Email (himalaya plugin): nothing else in the base prompt says this agent can do
     # email, so without a visible tool it answers "no email access" or improvises
-    # himalaya CLI flags. The four entry points cover "check my mail" / "send X an
-    # email"; copy/move are pinned too because mailflow-process labels every mail with
-    # them, and with only compose visible it sent copy arguments to compose, the one
-    # tool that can send mail. The rest of himalaya_* stays deferred.
+    # himalaya CLI flags. list/search/read cover "check my mail"; copy/move are pinned
+    # because mailflow-process labels every mail with them. compose was pinned for
+    # "send X an email" and unpinned 27/11/2026 (never called from 28/10 to 27/11; still
+    # reachable through tool_search). The rest of himalaya_* stays deferred.
     "himalaya_envelope_list", "himalaya_envelope_search",
-    "himalaya_message_read", "himalaya_message_compose",
+    "himalaya_message_read",
     "himalaya_message_copy", "himalaya_message_move",
     # himalaya_flag (local mod, backlog 113/123, 16/11/2026): mailflow-process marks filed newsletters read and
     # called it 7 times on 13/11 against « Tool 'himalaya_flag' does not exist » (deferred, not pinned).
     "himalaya_flag",
+    # Calendar and CRM lookups (local mod, 27/11/2026): the three plugin tools the crons fetched
+    # through tool_describe most often from 28/10 to 27/11 (icloud_events_list 50 sessions,
+    # freelance_crm_find 29, icloud_calendars_list); pinned, they cost ~3.3k chars a request and
+    # save ~19% of the describe turns. Wider pinning was measured and rejected (half the
+    # describes = +23k chars on every request).
+    "icloud_events_list", "icloud_calendars_list", "freelance_crm_find",
     # Local image/music generation (comfyui plugin): the built-in image_gen/video_gen
     # toolsets are disabled here, so nothing else signals the agent can generate at all.
     "comfyui_generate",
