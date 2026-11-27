@@ -68,4 +68,7 @@ def test_unroutable_call_is_still_rejected(arguments, kwargs):
 
     assert verdict.action == "continue"
     assert tc.function.name == "process_manage"
-    assert errors and errors[0].startswith("Tool 'process_manage' does not exist")
+    # Local mod: an in-scope deferred tool is rejected with the fork's "is a deferred tool" hint
+    # (how to reach it through tool_describe / tool_call) instead of upstream's "does not exist".
+    assert errors and (errors[0].startswith("Tool 'process_manage' does not exist")
+                       or errors[0].startswith("'process_manage' is a deferred tool"))
