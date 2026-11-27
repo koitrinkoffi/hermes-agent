@@ -2077,6 +2077,11 @@ def _enforce_minimum_context(agent):
         and not isinstance(agent._config_context_length, bool)
         and agent._config_context_length > 0
     )
+    # Local mod: a toolless delegated subagent has its own, lower floor (see model_metadata).
+    if getattr(agent, "platform", None) == "subagent" and not getattr(agent, "tools", None):
+        from agent.model_metadata import TOOLLESS_SUBAGENT_MINIMUM_CONTEXT_LENGTH
+        if not _ctx or _ctx >= TOOLLESS_SUBAGENT_MINIMUM_CONTEXT_LENGTH:
+            return
     if _ctx and _ctx < MINIMUM_CONTEXT_LENGTH and not _allow_lmstudio_explicit_below_floor:
         floor_k = MINIMUM_CONTEXT_LENGTH // 1000
         if agent.base_url and is_local_endpoint(agent.base_url):

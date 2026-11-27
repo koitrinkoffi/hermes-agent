@@ -272,6 +272,12 @@ def _warn_context_length_fallback(model: str, base_url: str) -> None:
 
 # Sessions, model switches and cron jobs reject models below this (too little working memory).
 MINIMUM_CONTEXT_LENGTH = 64_000
+# Local mod (27/11/2026): the 64K floor is for reliable tool use. A delegated subagent with NO tools
+# (writer-pro: one prompt in, one message out, 4.8k tokens at most from 18/11 to 27/11) only needs room
+# for its prompt and reply, so it may run on a smaller window. That let gemma-4-12B (the writer) drop
+# from 65,536 to 16,384 tokens: loaded at 64K beside halogen it pushed halogen's lookup table out of
+# the page cache every day (watchdog alert 27/11 18:20-18:42).
+TOOLLESS_SUBAGENT_MINIMUM_CONTEXT_LENGTH = 16_000
 # In-process (model, base_url) -> (result, monotonic_ts) memo for local probes: one
 # startup resolves the same model several times (banner, /model, compressor). Never persisted.
 _LOCAL_CTX_PROBE_TTL_SECONDS = 30.0
